@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("ReadingTracker.Tests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+9c83db37d2cd1f23e8fe6ea86674dd99fff86e48")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+dcf4a9eab4fbd24e20e6f4adadfd51a737ace91b")]
 [assembly: System.Reflection.AssemblyProductAttribute("ReadingTracker.Tests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("ReadingTracker.Tests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
