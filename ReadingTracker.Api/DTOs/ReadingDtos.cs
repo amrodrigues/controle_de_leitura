@@ -38,3 +38,11 @@ public record ReadingHistoryResponse(
     DateOnly? FinishedAt,
     ReviewResponse? Review
 );
+
+public record ShelfPageResponse(
+    List<ReadingResponse> Items,
+    int Page,
+    int PageSize,
+    int TotalCount,
+    int TotalPages
+);

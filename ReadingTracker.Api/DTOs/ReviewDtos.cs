@@ -2,7 +2,15 @@
 
 namespace ReadingTracker.Api.DTOs;
 
-public record UpsertReviewRequest(
+public record CreateReviewRequest(
+    [Range(1, 5, ErrorMessage = "A nota deve ser entre 1 e 5.")]
+    int Rating,
+
+    [MaxLength(1000, ErrorMessage = "O comentário deve ter no máximo 1000 caracteres.")]
+    string? Comment
+);
+
+public record UpdateReviewRequest(
     [Range(1, 5, ErrorMessage = "A nota deve ser entre 1 e 5.")]
     int Rating,
 

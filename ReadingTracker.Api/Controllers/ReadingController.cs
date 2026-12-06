@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.ComponentModel.DataAnnotations;
 using ReadingTracker.Api.Domain.Enums;
 using ReadingTracker.Api.DTOs;
 using ReadingTracker.Api.Services;
@@ -24,12 +25,15 @@ public class ReadingController(IReadingService readingService) : ControllerBase
 
     /// <summary>Lista a estante da usuária, com filtros opcionais por status e ano de conclusão.</summary>
     [HttpGet]
-    [ProducesResponseType(typeof(List<ReadingResponse>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<List<ReadingResponse>>> GetShelf(
+    [ProducesResponseType(typeof(ShelfPageResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<ShelfPageResponse>> GetShelf(
         [FromQuery] ReadingStatus? status,
         [FromQuery] int? year,
-        CancellationToken ct) =>
-        Ok(await readingService.GetShelfAsync(User.GetUserId(), status, year, ct));
+        [FromQuery, Range(1, int.MaxValue)] int page = 1,
+        [FromQuery, Range(1, 100)] int pageSize = 10,
+        CancellationToken ct = default) =>
+        Ok(await readingService.GetShelfAsync(User.GetUserId(), status, year, page, pageSize, ct));
 
     /// <summary>Avança o status da leitura (QueroLer -> Lendo -> Lido).</summary>
     [HttpPatch("{id:guid}/status")]
@@ -63,14 +67,27 @@ public class ReadingController(IReadingService readingService) : ControllerBase
         return NoContent();
     }
 
-    /// <summary>Cadastra ou atualiza a avaliação (nota 1 a 5 e comentário) de uma leitura concluída.</summary>
+    /// <summary>Cadastra uma avaliação (nota 1 a 5 e comentário) para uma leitura concluída.</summary>
+    [HttpPost("{id:guid}/review")]
+    [ProducesResponseType(typeof(ReviewResponse), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ReviewResponse>> CreateReview(
+        Guid id,
+        [FromBody] CreateReviewRequest request,
+        CancellationToken ct) =>
+        StatusCode(StatusCodes.Status201Created,
+            await readingService.CreateReviewAsync(User.GetUserId(), id, request, ct));
+
+    /// <summary>Atualiza nota e comentário de uma avaliação existente.</summary>
     [HttpPut("{id:guid}/review")]
     [ProducesResponseType(typeof(ReviewResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<ReviewResponse>> UpsertReview(
+    public async Task<ActionResult<ReviewResponse>> UpdateReview(
         Guid id,
-        [FromBody] UpsertReviewRequest request,
+        [FromBody] UpdateReviewRequest request,
         CancellationToken ct) =>
-        Ok(await readingService.UpsertReviewAsync(User.GetUserId(), id, request, ct));
+        Ok(await readingService.UpdateReviewAsync(User.GetUserId(), id, request, ct));
 }

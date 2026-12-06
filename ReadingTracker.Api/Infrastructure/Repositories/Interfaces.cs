@@ -22,7 +22,18 @@ public interface IBookRepository
 
 public interface IReadingRepository
 {
-    Task<List<Reading>> GetByUserAsync(Guid userId, ReadingStatus? status, int? year, CancellationToken ct = default);
+    Task<List<Reading>> GetByUserAsync(
+        Guid userId,
+        ReadingStatus? status,
+        int? year,
+        CancellationToken ct = default);
+    Task<(List<Reading> Readings, int TotalCount)> GetPageByUserAsync(
+        Guid userId,
+        ReadingStatus? status,
+        int? year,
+        int page,
+        int pageSize,
+        CancellationToken ct = default);
     Task<Reading?> GetByIdAndUserAsync(Guid readingId, Guid userId, CancellationToken ct = default);
     Task<bool> ExistsBookInShelfAsync(Guid bookId, Guid userId, CancellationToken ct = default);
     Task<int> CountCompletedByUserAndYearAsync(Guid userId, int year, CancellationToken ct = default);

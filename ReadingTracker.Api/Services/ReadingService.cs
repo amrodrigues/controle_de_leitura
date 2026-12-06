@@ -33,11 +33,26 @@ public class ReadingService(
         return ToResponse(reading);
     }
 
-    public async Task<List<ReadingResponse>> GetShelfAsync(Guid userId, ReadingStatus? status, int? year, CancellationToken ct = default)
+    public async Task<ShelfPageResponse> GetShelfAsync(
+        Guid userId,
+        ReadingStatus? status,
+        int? year,
+        int page,
+        int pageSize,
+        CancellationToken ct = default)
     {
-        var list = await readings.GetByUserAsync(userId, status, year, ct);
+        if (page < 1)
+            throw new ValidationRuleException("A página deve ser maior que zero.", "Page");
 
-        return list
+        if (pageSize is < 1 or > 100)
+            throw new ValidationRuleException("O tamanho da página deve estar entre 1 e 100.", "PageSize");
+
+        if ((long)(page - 1) * pageSize > int.MaxValue)
+            throw new ValidationRuleException("O número da página é muito alto.", "Page");
+
+        var (list, totalCount) = await readings.GetPageByUserAsync(userId, status, year, page, pageSize, ct);
+
+        var items = list
             .GroupBy(r => r.BookId)
             .Select(group =>
             {
@@ -64,6 +79,13 @@ public class ReadingService(
                 };
             })
             .ToList();
+
+        return new ShelfPageResponse(
+            items,
+            page,
+            pageSize,
+            totalCount,
+            (int)Math.Ceiling(totalCount / (double)pageSize));
     }
 
     public async Task<ReadingResponse> UpdateStatusAsync(Guid userId, Guid readingId, UpdateReadingStatusRequest request, CancellationToken ct = default)
@@ -146,36 +168,58 @@ public class ReadingService(
         await readings.SaveChangesAsync(ct);
     }
 
-    public async Task<ReviewResponse> UpsertReviewAsync(Guid userId, Guid readingId, UpsertReviewRequest request, CancellationToken ct = default)
+    public async Task<ReviewResponse> CreateReviewAsync(Guid userId, Guid readingId, CreateReviewRequest request, CancellationToken ct = default)
     {
         var reading = await readings.GetByIdAndUserAsync(readingId, userId, ct)
             ?? throw new NotFoundAppException("Leitura não encontrada na estante.");
+
+        if (request.Rating is < 1 or > 5)
+            throw new ValidationRuleException("A nota deve ser entre 1 e 5.", "Rating");
 
         // Regra 3: Só se avalia o que foi concluído
         if (reading.Status != ReadingStatus.Lido)
             throw new ValidationRuleException("Apenas leituras concluídas (Lido) podem receber avaliação.", "Status");
 
-        if (reading.Review is null)
+        if (reading.Review is not null)
+            throw new ConflictAppException("Esta leitura já possui uma avaliação.");
+
+        var review = new Review
         {
-            var review = new Review
-            {
-                ReadingId = reading.Id,
-                UserId = userId,
-                Rating = request.Rating,
-                Comment = string.IsNullOrWhiteSpace(request.Comment) ? null : request.Comment.Trim(),
-                UpdatedAt = timeProvider.GetUtcNow()
-            };
-            await readings.AddReviewAsync(review, ct);
-            await readings.SaveChangesAsync(ct);
-            return new ReviewResponse(review.Id, review.ReadingId, review.Rating, review.Comment, review.UpdatedAt);
-        }
+            ReadingId = reading.Id,
+            UserId = userId,
+            Rating = request.Rating,
+            Comment = string.IsNullOrWhiteSpace(request.Comment) ? null : request.Comment.Trim(),
+            UpdatedAt = timeProvider.GetUtcNow()
+        };
+        await readings.AddReviewAsync(review, ct);
+        await readings.SaveChangesAsync(ct);
+
+        return new ReviewResponse(review.Id, review.ReadingId, review.Rating, review.Comment, review.UpdatedAt);
+    }
+
+    public async Task<ReviewResponse> UpdateReviewAsync(Guid userId, Guid readingId, UpdateReviewRequest request, CancellationToken ct = default)
+    {
+        var reading = await readings.GetByIdAndUserAsync(readingId, userId, ct)
+            ?? throw new NotFoundAppException("Leitura não encontrada na estante.");
+
+        if (request.Rating is < 1 or > 5)
+            throw new ValidationRuleException("A nota deve ser entre 1 e 5.", "Rating");
+
+        if (reading.Review is null)
+            throw new NotFoundAppException("Avaliação não encontrada para esta leitura.");
 
         reading.Review.Rating = request.Rating;
         reading.Review.Comment = string.IsNullOrWhiteSpace(request.Comment) ? null : request.Comment.Trim();
         reading.Review.UpdatedAt = timeProvider.GetUtcNow();
 
         await readings.SaveChangesAsync(ct);
-        return new ReviewResponse(reading.Review.Id, reading.Review.ReadingId, reading.Review.Rating, reading.Review.Comment, reading.Review.UpdatedAt);
+
+        return new ReviewResponse(
+            reading.Review.Id,
+            reading.Review.ReadingId,
+            reading.Review.Rating,
+            reading.Review.Comment,
+            reading.Review.UpdatedAt);
     }
 
     private static ReadingResponse ToResponse(Reading r) => new(
