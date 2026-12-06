@@ -15,4 +15,11 @@ COPY --from=build /app/publish .
 ENV ASPNETCORE_URLS=http://+:8080
 EXPOSE 8080
 
+ENV ASPNETCORE_ENVIRONMENT=Production
+ENV Jwt__SecretKey="ChaveSecretaSuperSeguraComMaisDe32Caracteres_2026!"
+ENV Jwt__Issuer="ReadingTracker.Api"
+ENV Jwt__Audience="ReadingTracker.Client"
+ENV Jwt__ExpirationHours="8"
+ENV ConnectionStrings__DefaultConnection="Data Source=/tmp/readingtracker.db"
+
 ENTRYPOINT ["dotnet", "ReadingTracker.Api.dll"]
