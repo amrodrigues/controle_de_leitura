@@ -1,0 +1,236 @@
+# ============================================================
+# PROJETO: Controle de Leitura
+# TECNOLOGIAS: C# | .NET | ASP.NET Core | SQLite | xUnit
+# FINALIDADE: Padronizar o versionamento do projeto
+# ============================================================
+
+
+# ============================================================
+# 01. COMPILACAO E BUILD
+# ============================================================
+
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+artifacts/
+*.pdb
+*.binlog
+*.obj
+*.ilk
+*.iobj
+*.ipdb
+
+
+# ============================================================
+# 02. VISUAL STUDIO
+# ============================================================
+
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.userprefs
+*.rsuser
+*.sln.iml
+*.VC.db
+*.VC.VC.opendb
+
+
+# ============================================================
+# 03. VISUAL STUDIO CODE
+# ============================================================
+
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+.history/
+
+
+# ============================================================
+# 04. OUTRAS IDEs E FERRAMENTAS
+# ============================================================
+
+.idea/
+_ReSharper*/
+*.DotSettings.user
+_ReSharper.Caches/
+*.sln.cache
+
+
+# ============================================================
+# 05. DEPENDENCIAS E PACOTES NUGET
+# ============================================================
+
+.nuget/packages/
+[Pp]ackages/
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+
+
+# ============================================================
+# 06. TESTES AUTOMATIZADOS
+# ============================================================
+
+[Tt]est[Rr]esults/
+TestResult.xml
+*.trx
+*.testlog
+*.VisualState.xml
+BenchmarkDotNet.Artifacts/
+.ncrunch/
+_NCrunch_*
+*.ncrunchsolution
+*.ncrunchproject
+
+
+# ============================================================
+# 07. COBERTURA DE CODIGO
+# ============================================================
+
+[Cc]overage/
+[Cc]overage[Rr]eport/
+[Cc]overage[Rr]eports/
+*.coverage
+*.coveragexml
+coverage.cobertura.xml
+coverage.opencover.xml
+coverage.json
+coverage.info
+lcov.info
+.nyc_output/
+
+
+# ============================================================
+# 08. BANCO DE DADOS LOCAL - SQLITE
+# ============================================================
+
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal
+*.sqlite3-shm
+*.sqlite3-wal
+*.sqlite3-journal
+
+
+# ============================================================
+# 09. CONFIGURACOES LOCAIS E SEGREDOS
+# ============================================================
+
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+appsettings.Local.json
+appsettings.*.Local.json
+appsettings.Secrets.json
+secrets.json
+
+*.pfx
+*.p12
+*.key
+*.pem
+*.publishsettings
+
+
+# ============================================================
+# 10. PUBLICACAO E DEPLOY
+# ============================================================
+
+[Pp]ublish/
+[Pp]ublished/
+*.pubxml.user
+*.Publish.xml
+*.deploy.cmd
+*.deploy-readme.txt
+*.SetParameters.xml
+
+
+# ============================================================
+# 11. LOGS E DIAGNOSTICOS
+# ============================================================
+
+[Ll]ogs/
+*.log
+*.dmp
+*.stackdump
+*.svclog
+*.etl
+*.nettrace
+
+
+# ============================================================
+# 12. ARQUIVOS TEMPORARIOS E CACHE
+# ============================================================
+
+[Tt]emp/
+[Tt]mp/
+*.tmp
+*.temp
+*.cache
+*.bak
+*.swp
+*.swo
+*.orig
+*~
+~$*
+
+
+# ============================================================
+# 13. ARQUIVOS DO SISTEMA OPERACIONAL
+# ============================================================
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Linux
+.directory
+.Trash-*
+
+
+# ============================================================
+# 14. FRONT-END 
+# ============================================================
+
+node_modules/
+.npm/
+.yarn/cache/
+.pnpm-store/
+.angular/cache/
+dist/
+.next/
+.nuxt/
+.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+
+# ============================================================
+# FIM DO ARQUIVO
+# ============================================================
