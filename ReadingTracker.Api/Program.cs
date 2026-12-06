@@ -93,8 +93,14 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.Migrate();
-}
 
+
+    // Insere dados demonstrativos
+    if (app.Configuration.GetValue<bool>("SeedDemoData"))
+    {
+        await DatabaseSeeder.SeedAsync(db);
+    }
+}
 app.UseExceptionHandler();
 
 app.UseSwagger();
