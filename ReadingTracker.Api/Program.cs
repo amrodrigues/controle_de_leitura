@@ -80,16 +80,10 @@ builder.Services.AddSwaggerGen(options =>
         Description = "Informe apenas o token JWT gerado no login."
     });
 
-    //options.AddSecurityRequirement(new OpenApiSecurityRequirement
-    //{
-    //    {
-    //        new OpenApiSecurityScheme
-    //        {
-    //            Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
-    //        },
-    //        Array.Empty<string>()
-    //    }
-    //});
+    options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
+    {
+        [new OpenApiSecuritySchemeReference("Bearer", document)] = []
+    });
 });
 
 var app = builder.Build();
