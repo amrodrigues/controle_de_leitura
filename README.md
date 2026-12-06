@@ -111,6 +111,81 @@ controle_de_leitura-main/
 - **Migrations:** registra as alterações versionadas do esquema do banco de dados.
 - **ReadingTracker.Tests:** reúne testes unitários, testes dos serviços e testes de integração HTTP.
 
+### Diagrama Entidade-Relacionamento (DER)
+
+O modelo de dados utiliza SQLite e Entity Framework Core. O diagrama representa as cinco entidades do domínio, seus atributos e relacionamentos.
+
+```mermaid
+erDiagram
+    USER ||..o{ BOOK : cadastra
+    USER ||..o{ READING : realiza
+    USER ||..o{ READING_GOAL : define
+    BOOK ||..o{ READING : possui
+    READING ||..o| REVIEW : recebe
+
+    USER {
+        Guid Id PK
+        string Name
+        string Email UK
+        string PasswordHash
+        DateTimeOffset CreatedAt
+    }
+
+    BOOK {
+        Guid Id PK
+        Guid UserId FK
+        string Title
+        string Author
+        int PageCount
+    }
+
+    READING {
+        Guid Id PK
+        Guid UserId FK
+        Guid BookId FK
+        ReadingStatus Status "Armazenado como TEXT"
+        DateOnly StartedAt "Opcional"
+        DateOnly FinishedAt "Opcional"
+    }
+
+    REVIEW {
+        Guid Id PK
+        Guid ReadingId FK, UK
+        Guid UserId "Sem FK no banco"
+        int Rating
+        string Comment "Opcional"
+        DateTimeOffset UpdatedAt
+    }
+
+    READING_GOAL {
+        Guid Id PK
+        Guid UserId FK
+        int Year
+        int TargetBooks
+    }
+```
+
+**Legenda:** PK = chave primária; FK = chave estrangeira; UK = chave única. Os tipos apresentados correspondem aos tipos do domínio C#.
+
+| Entidade | Tabela no SQLite | Finalidade |
+|---|---|---|
+| User | Users | Cadastro e autenticação das usuárias. |
+| Book | Books | Cadastro dos livros. |
+| Reading | Readings | Controle do andamento das leituras e histórico de releituras. |
+| Review | Reviews | Nota e comentário de uma leitura concluída. |
+| ReadingGoal | ReadingGoals | Metas anuais de leitura. |
+
+**Restrições de integridade**
+
+- `User.Email`: e-mail único.
+- `Review.ReadingId`: no máximo uma avaliação por leitura.
+- `ReadingGoal (UserId, Year)`: uma meta por usuária e ano.
+- `Reading (UserId, BookId)`: índice único parcial para registros cujo `Status` é diferente de `Lido`, permitindo apenas uma leitura ativa por livro e usuária e preservando múltiplas leituras concluídas.
+
+O campo `Review.UserId` armazena o identificador da usuária, mas não possui uma chave estrangeira própria no esquema atual. O relacionamento com a leitura é estabelecido por `ReadingId`.
+
+A estante agrupa as leituras por livro, apresentando os demais registros no histórico (`history`). O histórico não constitui uma tabela adicional; ele é obtido a partir dos registros existentes de `Reading`.
+
 ## Regras de negócio
 
 ### Usuárias e dados pessoais
