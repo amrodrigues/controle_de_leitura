@@ -15,7 +15,7 @@ API REST para organizar uma biblioteca pessoal, acompanhar o andamento das leitu
 - [Endpoints](#endpoints)
 - [Exemplos de requisição](#exemplos-de-requisição)
 - [Banco de dados e migrations](#banco-de-dados-e-migrations)
-  - [Diagrama Entidade-Relacionamento (DER)](#diagrama-entidade-relacionamento-der)
+- [Diagrama Entidade-Relacionamento (DER)](#diagrama-entidade-relacionamento-der)
 - [Testes](#testes)
 - [Docker](#docker)
 - [Deploy no Back4app](#deploy-no-back4app)
