@@ -1,6 +1,9 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using ReadingTracker.Api.Domain.Entities;
 using ReadingTracker.Api.Domain.Enums;
+using ReadingTracker.Api.Domain.Exceptions;
 using ReadingTracker.Api.Infrastructure.Data;
 
 namespace ReadingTracker.Api.Infrastructure.Repositories;
@@ -83,7 +86,22 @@ public class ReadingRepository(AppDbContext db) : IReadingRepository
 
     public void Delete(Reading reading) => db.Readings.Remove(reading);
 
-    public Task SaveChangesAsync(CancellationToken ct = default) => db.SaveChangesAsync(ct);
+    public async Task SaveChangesAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (
+            ex.InnerException is SqliteException sqliteException &&
+            sqliteException.SqliteExtendedErrorCode == 2067 &&
+            sqliteException.Message.Contains(
+                "Readings.UserId, Readings.BookId"))
+        {
+            throw new ConflictAppException(
+                "Já existe uma leitura em andamento ou planejada para este livro.");
+        }
+    }
 }
 
 public class GoalRepository(AppDbContext db) : IGoalRepository

@@ -514,17 +514,28 @@ public class ReadingTests
 
         ValidarLeitura(releitura, "QueroLer");
 
-        var estante = await ListarEstante(client);
+                var estante = await ListarEstante(client);
 
-        Assert.Equal(2, estante.Length);
+        var livroNaEstante = Assert.Single(estante);
+
+        Assert.Equal(livro,
+            livroNaEstante.GetProperty("bookId").GetGuid());
+
+        Assert.Equal(novoId,
+            livroNaEstante.GetProperty("id").GetGuid());
+
+        ValidarLeitura(livroNaEstante, "QueroLer");
+
+        var historico = Assert.Single(
+            livroNaEstante.GetProperty("history")
+                .EnumerateArray().ToArray());
+
+        Assert.Equal(leituraOriginal,
+            historico.GetProperty("id").GetGuid());
 
         ValidarLeitura(
-            await ConsultarLeitura(client, leituraOriginal),
+            historico,
             "Lido", "2026-03-10", "2026-03-20");
-
-        ValidarLeitura(
-            await ConsultarLeitura(client, novoId),
-            "QueroLer");
     }
 
 
@@ -682,9 +693,304 @@ public class ReadingTests
 
         ValidarLeitura(leitura, "QueroLer");
     }
+    // EST-25 - Preservar histórico e avaliações
 
+    [Fact]
+    public async Task EST25_PreservarHistoricoEAvaliacoes()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        using var client = await CriarClienteAutenticado(factory);
+
+        var livro = await CriarLivro(client);
+
+        // Primeira leitura
+        var primeiraLeitura =
+            await AdicionarLeitura(client, livro);
+
+        await AvancarLeitura(
+            client, primeiraLeitura, "Lido",
+            "2026-03-10", "2026-03-20");
+
+        var primeiraAvaliacao = await client.PutAsJsonAsync(
+            $"/api/readings/{primeiraLeitura}/review",
+            new
+            {
+                rating = 4,
+                comment = "Primeira leitura"
+            });
+
+        Assert.True(primeiraAvaliacao.IsSuccessStatusCode);
+
+        // Segunda leitura
+        var response = await client.PostAsync(
+            $"/api/readings/reread/{livro}", null);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        var segundaLeitura = (await LerJson(response))
+            .GetProperty("id").GetGuid();
+
+        await AvancarLeitura(
+            client, segundaLeitura, "Lido",
+            "2026-04-10", "2026-04-20");
+
+        var segundaAvaliacao = await client.PutAsJsonAsync(
+            $"/api/readings/{segundaLeitura}/review",
+            new
+            {
+                rating = 5,
+                comment = "Segunda leitura"
+            });
+
+        Assert.True(segundaAvaliacao.IsSuccessStatusCode);
+
+        // Terceira leitura
+        var terceiraResponse = await client.PostAsync(
+            $"/api/readings/reread/{livro}", null);
+
+        Assert.Equal(
+            HttpStatusCode.Created,
+            terceiraResponse.StatusCode);
+
+        var terceiraLeitura = (await LerJson(terceiraResponse))
+            .GetProperty("id").GetGuid();
+
+        // Validar livro único na estante
+        var estante = Assert.Single(
+            await ListarEstante(client));
+
+        Assert.Equal(livro,
+            estante.GetProperty("bookId").GetGuid());
+
+        Assert.Equal(terceiraLeitura,
+            estante.GetProperty("id").GetGuid());
+
+        ValidarLeitura(estante, "QueroLer");
+
+        Assert.Equal(
+            JsonValueKind.Null,
+            estante.GetProperty("review").ValueKind);
+
+        // Validar histórico
+        var historico = estante.GetProperty("history")
+            .EnumerateArray().ToArray();
+
+        Assert.Equal(2, historico.Length);
+
+        var primeira = Assert.Single(
+            historico,
+            h => h.GetProperty("id").GetGuid() == primeiraLeitura);
+
+        var segunda = Assert.Single(
+            historico,
+            h => h.GetProperty("id").GetGuid() == segundaLeitura);
+
+        ValidarLeitura(
+            primeira, "Lido", "2026-03-10", "2026-03-20");
+
+        ValidarLeitura(
+            segunda, "Lido", "2026-04-10", "2026-04-20");
+
+        // Validar avaliações anteriores
+        var avaliacao1 = primeira.GetProperty("review");
+        var avaliacao2 = segunda.GetProperty("review");
+
+        Assert.Equal(4,
+            avaliacao1.GetProperty("rating").GetInt32());
+
+        Assert.Equal("Primeira leitura",
+            avaliacao1.GetProperty("comment").GetString());
+
+        Assert.Equal(5,
+            avaliacao2.GetProperty("rating").GetInt32());
+
+        Assert.Equal("Segunda leitura",
+            avaliacao2.GetProperty("comment").GetString());
+    }
 
     // METODOS AUXILIARES
+    // EST-22 - Alteração da data de início ao concluir leitura
+
+    [Theory]
+    [InlineData("2026-03-15", "2026-03-20")]
+    [InlineData("2026-03-01", "2026-03-05")]
+    [InlineData("2026-03-20", "2026-03-20")]
+    public async Task EST22_PermitirAlteracaoDataInicio(
+        string novoInicio, string termino)
+    {
+        using var factory = new CustomWebApplicationFactory();
+        using var client = await CriarClienteAutenticado(factory);
+
+        var id = await CriarLeitura(client, "Lendo");
+
+        var response = await AlterarStatus(
+            client, id, "Lido", novoInicio, termino);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        ValidarLeitura(
+            await LerJson(response),
+            "Lido", novoInicio, termino);
+
+        ValidarLeitura(
+            await ConsultarLeitura(client, id),
+            "Lido", novoInicio, termino);
+    }
+
+
+    // EST-23 - Impedir alteração com datas inválidas
+
+    [Theory]
+    [InlineData("2026-03-25", "2026-03-20")]
+    [InlineData("2026-03-15", null)]
+    public async Task EST23_ImpedirAlteracaoComDatasInvalidas(
+        string novoInicio, string? termino)
+    {
+        using var factory = new CustomWebApplicationFactory();
+        using var client = await CriarClienteAutenticado(factory);
+
+        var id = await CriarLeitura(client, "Lendo");
+
+        var response = await AlterarStatus(
+            client, id, "Lido", novoInicio, termino);
+
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            response.StatusCode);
+
+        await ValidarCampoErro(response, "FinishedAt");
+
+        ValidarLeitura(
+            await ConsultarLeitura(client, id),
+            "Lendo", "2026-03-10");
+    }
+    // EST-24 - Validar filtros após releitura
+
+    [Fact]
+    public async Task EST24_FiltrarEstanteAposReleitura()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        using var client = await CriarClienteAutenticado(factory);
+
+        var livro = await CriarLivro(client);
+
+        var leituraOriginal =
+            await AdicionarLeitura(client, livro);
+
+        await AvancarLeitura(
+            client, leituraOriginal, "Lido",
+            "2026-03-10", "2026-03-20");
+
+        var response = await client.PostAsync(
+            $"/api/readings/reread/{livro}", null);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        var releitura = await LerJson(response);
+        var novoId = releitura.GetProperty("id").GetGuid();
+
+        // Filtrar por QueroLer
+        var queroLer = Assert.Single(
+            await ListarEstante(client, "?status=QueroLer"));
+
+        Assert.Equal(novoId,
+            queroLer.GetProperty("id").GetGuid());
+
+        ValidarLeitura(queroLer, "QueroLer");
+
+        // Filtrar por Lido
+        var lido = Assert.Single(
+            await ListarEstante(client, "?status=Lido"));
+
+        Assert.Equal(leituraOriginal,
+            lido.GetProperty("id").GetGuid());
+
+        ValidarLeitura(
+            lido, "Lido", "2026-03-10", "2026-03-20");
+
+        // Filtrar pelo ano de conclusão
+        var leitura2026 = Assert.Single(
+            await ListarEstante(client, "?year=2026"));
+
+        Assert.Equal(leituraOriginal,
+            leitura2026.GetProperty("id").GetGuid());
+
+        // Filtros sem resultados
+        Assert.Empty(await ListarEstante(
+            client, "?year=2025"));
+
+        Assert.Empty(await ListarEstante(
+            client, "?status=Lendo"));
+    }
+    // EST-26 - Impedir duplicidade em requisições simultâneas
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EST26_ImpedirDuplicidadeSimultanea(
+        bool releitura)
+    {
+        using var factory = new CustomWebApplicationFactory();
+        using var client = await CriarClienteAutenticado(factory);
+
+        var livro = await CriarLivro(client);
+
+        if (releitura)
+        {
+            var leituraOriginal =
+                await AdicionarLeitura(client, livro);
+
+            await AvancarLeitura(
+                client, leituraOriginal, "Lido");
+        }
+
+        // Enviar duas requisições concorrentes
+        var respostas = releitura
+            ? await Task.WhenAll(
+                client.PostAsync(
+                    $"/api/readings/reread/{livro}", null),
+                client.PostAsync(
+                    $"/api/readings/reread/{livro}", null))
+            : await Task.WhenAll(
+                client.PostAsJsonAsync(
+                    "/api/readings", new { bookId = livro }),
+                client.PostAsJsonAsync(
+                    "/api/readings", new { bookId = livro }));
+
+        // Somente uma requisição deve ser aceita
+        Assert.Single(
+            respostas,
+            r => r.StatusCode == HttpStatusCode.Created);
+
+        Assert.Single(
+            respostas,
+            r => r.StatusCode == HttpStatusCode.Conflict);
+
+        // Validar livro único na estante
+        var estante = Assert.Single(
+            await ListarEstante(client));
+
+        Assert.Equal(
+            livro,
+            estante.GetProperty("bookId").GetGuid());
+
+        ValidarLeitura(estante, "QueroLer");
+
+        // Garantir que não existem duplicidades no histórico
+        var historico = estante.GetProperty("history")
+            .EnumerateArray().ToArray();
+
+        Assert.Equal(
+            releitura ? 1 : 0,
+            historico.Length);
+
+        if (releitura)
+        {
+            ValidarLeitura(
+                Assert.Single(historico),
+                "Lido", "2026-03-10", "2026-03-20");
+        }
+    }
 
     private static async Task<HttpClient>
         CriarClienteAutenticado(
