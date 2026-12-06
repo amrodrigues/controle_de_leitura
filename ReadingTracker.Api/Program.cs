@@ -98,7 +98,11 @@ using (var scope = app.Services.CreateScope())
 app.UseExceptionHandler();
 
 app.UseSwagger();
-app.UseSwaggerUI();
+app.UseSwaggerUI(options =>
+{
+    options.SwaggerEndpoint("/swagger/v1/swagger.json", "ReadingTracker API v1");
+    options.RoutePrefix = "swagger"; // ou "" para abrir direto na raiz /
+});
 
 app.UseHttpsRedirection();
 app.UseAuthentication();
