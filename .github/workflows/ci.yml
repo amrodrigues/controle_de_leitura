@@ -1,0 +1,47 @@
+name: CI - Controle de Leitura
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Compilacao e testes automatizados
+    runs-on: windows-latest
+
+    steps:
+      - name: Baixar codigo
+        uses: actions/checkout@v6
+
+      - name: Configurar .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restaurar dependencias
+        run: dotnet restore ReadingTracker.Tests/ReadingTracker.Tests.csproj
+
+      - name: Compilar projeto
+        run: dotnet build ReadingTracker.Tests/ReadingTracker.Tests.csproj --no-restore
+
+      - name: Executar testes e cobertura
+        run: >-
+          dotnet test ReadingTracker.Tests/ReadingTracker.Tests.csproj
+          --no-build
+          --logger "trx"
+          --collect:"XPlat Code Coverage"
+          --
+          "DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Exclude=[ReadingTracker.Api]*OpenApiXmlCommentSupport_generated*"
+
+      - name: Publicar resultados dos testes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-testes
+          path: ReadingTracker.Tests/TestResults/
