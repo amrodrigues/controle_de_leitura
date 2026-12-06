@@ -15,11 +15,14 @@ API REST para organizar uma biblioteca pessoal, acompanhar o andamento das leitu
 - [Endpoints](#endpoints)
 - [Exemplos de requisição](#exemplos-de-requisição)
 - [Banco de dados e migrations](#banco-de-dados-e-migrations)
+  - [Diagrama Entidade-Relacionamento (DER)](#diagrama-entidade-relacionamento-der)
 - [Testes](#testes)
 - [Docker](#docker)
+- [Deploy no Back4app](#deploy-no-back4app)
 - [Integração contínua](#integração-contínua)
 - [Segurança](#segurança)
 - [Limitações e observações](#limitações-e-observações)
+- [Licença](#licença)
 
 ## Funcionalidades
 
@@ -30,7 +33,7 @@ API REST para organizar uma biblioteca pessoal, acompanhar o andamento das leitu
 - Acompanhamento do status da leitura: `QueroLer`, `Lendo` e `Lido`.
 - Registro das datas de início e conclusão.
 - Filtro da estante por status e ano de conclusão.
-- Registro de releituras, mantendo cada ciclo de leitura como um registro separado.
+- Registro de releituras, mantendo cada ciclo de leitura como um registro separado e apresentando o histórico agrupado por livro na estante.
 - Cadastro e atualização de avaliação de uma leitura concluída, com nota e comentário.
 - Definição e atualização de metas anuais.
 - Consulta do progresso da meta, incluindo quantidade concluída, percentual, livros restantes e média mensal necessária.
@@ -62,7 +65,7 @@ API REST para organizar uma biblioteca pessoal, acompanhar o andamento das leitu
 A solução está organizada em dois projetos principais:
 
 ```text
-controle_de_leitura-main/
+controle-de-leitura/
 ├── .github/
 │   └── workflows/
 │       └── ci.yml
@@ -83,6 +86,8 @@ controle_de_leitura-main/
 │   ├── Properties/
 │   ├── Program.cs
 │   ├── appsettings.json
+│   ├── ReadingTracker.Api.http
+│   ├── ReadingTracker.Api.slnx
 │   └── ReadingTracker.Api.csproj
 ├── ReadingTracker.Tests/
 │   ├── Fakes/
@@ -91,6 +96,7 @@ controle_de_leitura-main/
 │   ├── Services/
 │   ├── Unit/
 │   └── ReadingTracker.Tests.csproj
+├── .gitignore
 ├── Dockerfile
 ├── LICENSE
 └── README.md
@@ -110,6 +116,359 @@ controle_de_leitura-main/
 - **Middleware:** trata exceções de forma centralizada.
 - **Migrations:** registra as alterações versionadas do esquema do banco de dados.
 - **ReadingTracker.Tests:** reúne testes unitários, testes dos serviços e testes de integração HTTP.
+
+## Regras de negócio
+
+### Usuárias e dados pessoais
+
+- O e-mail é normalizado (remoção de espaços nas extremidades e conversão para minúsculas) antes do cadastro e do login.
+- Não é permitido cadastrar mais de uma conta com o mesmo e-mail.
+- A senha é armazenada como hash BCrypt, não em texto puro.
+- Os livros, leituras e metas são associados à usuária autenticada. As consultas e operações verificam essa associação.
+
+### Livros
+
+- Título e autora devem ter entre 2 e 120 caracteres tanto no valor recebido quanto após a remoção de espaços nas extremidades.
+- A quantidade de páginas deve ser maior que zero.
+- Um livro não pode ser excluído enquanto estiver na estante. Primeiro é necessário remover seus registros de leitura da estante.
+
+### Leituras e estante
+
+Os status possíveis são:
+
+| Status | Significado |
+|---|---|
+| `QueroLer` | Livro adicionado à estante, ainda não iniciado |
+| `Lendo` | Leitura em andamento |
+| `Lido` | Leitura concluída |
+
+O fluxo de status é sequencial: `QueroLer` → `Lendo` → `Lido`. Não é permitido pular etapas nem retornar de `Lido` para um status anterior.
+
+- Ao adicionar um livro à estante, o status inicial é `QueroLer`.
+- Não é permitido adicionar novamente à estante um livro que já possua registro nela pela rota de inclusão. Para uma nova leitura de um livro concluído, utilize a rota de releitura.
+- Apenas uma leitura ativa (`QueroLer` ou `Lendo`) é permitida por livro e usuária, inclusive em solicitações simultâneas, por meio de índice único parcial no banco.
+- Ao passar para `Lendo`, a data de início informada é utilizada; se não for informada, a API utiliza a data atual em UTC.
+- Para passar para `Lido`, a data de conclusão é obrigatória.
+- Ao concluir, é possível informar uma nova data de início; se ela não for informada, a data de início registrada é mantida.
+- A data de conclusão não pode ser anterior à data de início efetiva.
+- Para registrar uma releitura, o livro precisa estar na estante e todos os registros anteriores desse livro precisam estar com status `Lido`. A releitura cria um novo registro com status inicial `QueroLer`.
+- A estante retorna uma entrada por livro, priorizando a leitura ativa ou, na sua ausência, a leitura concluída mais recente. Os demais registros aparecem em `history`, com seus identificadores, status, datas e avaliações.
+- A estante pode ser filtrada por status e por ano de conclusão. O filtro de ano considera apenas leituras concluídas naquele ano. Os filtros são aplicados antes do agrupamento, portanto o histórico contém somente os registros que correspondem aos filtros.
+- A exclusão de uma leitura utiliza o identificador da leitura, não o do livro. Sua avaliação, se existente, é excluída em cascata.
+
+### Avaliações
+
+- Só é possível avaliar uma leitura com status `Lido`.
+- A nota deve estar entre 1 e 5.
+- O comentário é opcional e pode ter até 1.000 caracteres.
+- Cada registro de leitura pode possuir no máximo uma avaliação; uma nova chamada ao endpoint atualiza a avaliação existente.
+
+### Metas anuais
+
+- O ano deve estar entre 2000 e 2100.
+- A meta deve ser maior que zero e não pode ultrapassar 10.000 livros.
+- Cada usuária pode ter uma meta por ano. Para alterar uma meta existente, deve ser utilizado o endpoint de atualização.
+- A quantidade concluída considera registros com status `Lido` e data de conclusão no ano da meta. Cada releitura concluída conta separadamente, ainda que seja do mesmo livro.
+- O percentual é calculado com base na meta e na quantidade concluída, arredondado a uma casa decimal; pode ultrapassar 100%.
+- A quantidade restante nunca é apresentada como valor negativo.
+- Para o ano corrente, a média mensal considera também o mês atual. Para anos futuros, são considerados 12 meses; para anos anteriores, não há meses restantes.
+
+## Pré-requisitos
+
+Para executar o projeto localmente, instale:
+
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- Git (opcional, para clonar o repositório)
+
+Para executar em container, instale também o Docker.
+
+## Configuração
+
+A aplicação exige duas configurações que não estão definidas no `appsettings.json` versionado:
+
+- `Jwt:SecretKey`: chave usada para assinar e validar os tokens JWT. Utilize uma chave forte, privada e com pelo menos 32 caracteres.
+- `ConnectionStrings:DefaultConnection`: caminho/conexão do banco SQLite.
+
+O emissor, o público e o tempo de expiração possuem valores no `appsettings.json` do projeto:
+
+| Configuração | Valor utilizado no projeto |
+|---|---|
+| `Jwt:Issuer` | `ReadingTracker.Api` |
+| `Jwt:Audience` | `ReadingTracker.Client` |
+| `Jwt:ExpirationHours` | `8` |
+
+Não coloque chaves reais, senhas ou outros segredos no Git. Para desenvolvimento local, utilize User Secrets (o projeto já possui `UserSecretsId`). A partir da raiz do repositório, no PowerShell:
+
+```powershell
+$jwtSecret = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+dotnet user-secrets set "Jwt:SecretKey" $jwtSecret --project ReadingTracker.Api/ReadingTracker.Api.csproj
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Data Source=readingtracker.db" --project ReadingTracker.Api/ReadingTracker.Api.csproj
+Remove-Variable jwtSecret
+```
+
+Use uma chave aleatória própria e mantenha-a privada. User Secrets é destinado ao desenvolvimento local e não é um cofre criptografado. Se já houver uma chave local válida, não é necessário substituí-la a cada execução.
+
+Também é possível fornecer as configurações por variáveis de ambiente. No ASP.NET Core, `:` é representado por `__`:
+
+```text
+Jwt__SecretKey
+Jwt__Issuer
+Jwt__Audience
+Jwt__ExpirationHours
+ConnectionStrings__DefaultConnection
+```
+
+## Como executar localmente
+
+1. Clone o repositório:
+
+   ```bash
+   git clone https://github.com/mariaritacasagrande/controle-de-leitura.git
+   cd controle-de-leitura
+   ```
+
+2. Configure os User Secrets conforme a seção [Configuração](#configuração), utilizando uma chave JWT própria.
+
+3. Restaure as dependências e compile a API:
+
+   ```bash
+   dotnet restore ReadingTracker.Api/ReadingTracker.Api.csproj
+   dotnet build ReadingTracker.Api/ReadingTracker.Api.csproj
+   ```
+
+4. Execute a aplicação:
+
+   ```bash
+   dotnet run --project ReadingTracker.Api/ReadingTracker.Api.csproj --launch-profile http
+   ```
+
+5. Abra o Swagger no endereço correspondente ao perfil de execução:
+
+   - Perfil `http`: `http://localhost:5000/swagger`
+   - Para utilizar o perfil `https`, execute com `--launch-profile https` e acesse `https://localhost:7297/swagger` (também há o endereço `http://localhost:5037`). Se necessário, configure o certificado local com `dotnet dev-certs https --trust`.
+
+O projeto aplica as migrations pendentes automaticamente durante a inicialização da API. Certifique-se de que a conexão com o banco esteja configurada antes de iniciar.
+
+## Documentação da API
+
+A documentação interativa é disponibilizada pelo Swagger em `/swagger` enquanto a aplicação está em execução.
+
+Os endpoints protegidos exigem um token JWT. No Swagger, clique em **Authorize** e informe o token recebido no cadastro ou login, sem acrescentar o prefixo `Bearer` no campo do Swagger, conforme a instrução apresentada na própria interface.
+
+### Padrão de autenticação
+
+1. Cadastre uma conta em `POST /api/auth/register` ou autentique-se em `POST /api/auth/login`.
+2. Copie o campo `token` da resposta.
+3. Envie o token nas chamadas protegidas usando o cabeçalho:
+
+   ```http
+   Authorization: Bearer SEU_TOKEN_JWT
+   ```
+
+## Endpoints
+
+### Autenticação — `/api/auth`
+
+| Método | Rota | Descrição | Acesso |
+|---|---|---|---|
+| `POST` | `/api/auth/register` | Cria uma conta e retorna usuário e token JWT | Público |
+| `POST` | `/api/auth/login` | Autentica e retorna usuário e token JWT | Público |
+
+### Livros — `/api/books`
+
+Todos os endpoints exigem autenticação.
+
+| Método | Rota | Descrição |
+|---|---|---|
+| `POST` | `/api/books` | Cadastra um livro |
+| `GET` | `/api/books` | Lista os livros da usuária autenticada |
+| `PUT` | `/api/books/{id}` | Atualiza um livro |
+| `DELETE` | `/api/books/{id}` | Exclui um livro que não esteja na estante |
+
+### Leituras — `/api/readings`
+
+Todos os endpoints exigem autenticação.
+
+| Método | Rota | Descrição |
+|---|---|---|
+| `POST` | `/api/readings` | Adiciona um livro à estante com status `QueroLer` |
+| `GET` | `/api/readings` | Lista a estante agrupada por livro com histórico; aceita filtros opcionais `status` e `year` |
+| `PATCH` | `/api/readings/{id}/status` | Avança o status da leitura |
+| `POST` | `/api/readings/reread/{bookId}` | Cria uma nova leitura para um livro já concluído |
+| `DELETE` | `/api/readings/{id}` | Remove um registro de leitura da estante |
+| `PUT` | `/api/readings/{id}/review` | Cria ou atualiza a avaliação de uma leitura concluída |
+
+Exemplos de filtros:
+
+```http
+GET /api/readings?status=Lendo
+GET /api/readings?status=Lido&year=2026
+GET /api/readings?year=2026
+```
+
+### Metas — `/api/goals`
+
+Todos os endpoints exigem autenticação.
+
+| Método | Rota | Descrição |
+|---|---|---|
+| `POST` | `/api/goals` | Cria uma meta anual |
+| `PUT` | `/api/goals/{year}` | Atualiza a quantidade de livros da meta do ano |
+| `GET` | `/api/goals/{year}/progress` | Consulta o progresso da meta anual |
+
+## Exemplos de requisição
+
+Os exemplos abaixo mostram os principais formatos JSON esperados pela API. Os identificadores `{bookId}` e `{readingId}` devem ser substituídos pelos valores retornados nas respostas anteriores. As datas e os dados pessoais são fictícios; utilize dados válidos no seu teste.
+
+### 1. Cadastro de conta
+
+`POST /api/auth/register`
+
+```json
+{
+  "name": "Maria",
+  "email": "maria@example.com",
+  "password": "SenhaForte123"
+}
+```
+
+A resposta contém os dados da usuária, o token JWT e a data/hora de expiração (`expiresAt`). O cadastro retorna HTTP `201`.
+
+### 2. Login
+
+`POST /api/auth/login`
+
+```json
+{
+  "email": "maria@example.com",
+  "password": "SenhaForte123"
+}
+```
+
+O login retorna HTTP `200` com os dados da usuária e o token JWT.
+
+### 3. Cadastro de livro
+
+`POST /api/books`
+
+```json
+{
+  "title": "O Pequeno Príncipe",
+  "author": "Antoine de Saint-Exupéry",
+  "pageCount": 96
+}
+```
+
+Guarde o `id` retornado para utilizar nas operações seguintes.
+
+### 4. Adicionar livro à estante
+
+`POST /api/readings`
+
+```json
+{
+  "bookId": "11111111-1111-4111-8111-111111111111"
+}
+```
+
+Substitua o UUID de exemplo pelo `id` do livro cadastrado. O registro é criado com status `QueroLer`. A resposta contém o identificador da leitura (`id`), diferente do identificador do livro (`bookId`).
+
+### 5. Consultar a estante
+
+`GET /api/readings`
+
+Para filtrar, utilize os parâmetros de consulta:
+
+```http
+GET /api/readings?status=QueroLer
+GET /api/readings?status=Lido&year=2026
+```
+
+A resposta contém uma entrada por livro, com os dados da leitura selecionada e o campo `history` (lista dos demais registros correspondentes aos filtros). Quando não houver histórico, a lista é vazia.
+
+### 6. Iniciar uma leitura
+
+`PATCH /api/readings/{readingId}/status`
+
+```json
+{
+  "status": "Lendo",
+  "startedAt": "2026-01-10",
+  "finishedAt": null
+}
+```
+
+Se `startedAt` não for informado, a API utiliza a data atual em UTC.
+
+### 7. Concluir uma leitura
+
+`PATCH /api/readings/{readingId}/status`
+
+```json
+{
+  "status": "Lido",
+  "startedAt": null,
+  "finishedAt": "2026-02-05"
+}
+```
+
+A data de início já registrada é mantida quando `startedAt` não é enviado ou é `null`. Se uma nova data for enviada, ela substitui a anterior e é utilizada na validação. A data de conclusão é obrigatória e não pode ser anterior à data de início efetiva.
+
+### 8. Avaliar uma leitura concluída
+
+`PUT /api/readings/{readingId}/review`
+
+```json
+{
+  "rating": 5,
+  "comment": "Uma leitura marcante."
+}
+```
+
+A nota deve ser um número inteiro de 1 a 5. O comentário pode ser `null` ou omitido.
+
+### 9. Criar uma meta anual
+
+`POST /api/goals`
+
+```json
+{
+  "year": 2026,
+  "targetBooks": 24
+}
+```
+
+### 10. Atualizar uma meta
+
+`PUT /api/goals/2026`
+
+```json
+{
+  "targetBooks": 30
+}
+```
+
+### 11. Consultar o progresso da meta
+
+`GET /api/goals/2026/progress`
+
+A resposta inclui `year`, `targetBooks`, `completedBooks`, `completionPercentage`, `remainingBooks`, `remainingMonths` e `requiredMonthlyAverage`.
+
+### 12. Registrar uma releitura
+
+`POST /api/readings/reread/{bookId}`
+
+O `bookId` é o identificador do livro cadastrado. A releitura cria outro registro de leitura com status `QueroLer`, desde que todos os registros anteriores daquele livro estejam concluídos.
+
+## Banco de dados e migrations
+
+O projeto utiliza SQLite com Entity Framework Core. O contexto `AppDbContext` mapeia as entidades:
+
+- `User`
+- `Book`
+- `Reading`
+- `Review`
+- `ReadingGoal`
 
 ### Diagrama Entidade-Relacionamento (DER)
 
@@ -184,364 +543,35 @@ erDiagram
 
 O campo `Review.UserId` armazena o identificador da usuária, mas não possui uma chave estrangeira própria no esquema atual. O relacionamento com a leitura é estabelecido por `ReadingId`.
 
-A estante agrupa as leituras por livro, apresentando os demais registros no histórico (`history`). O histórico não constitui uma tabela adicional; ele é obtido a partir dos registros existentes de `Reading`.
+A estante agrupa as leituras por livro, apresentando os demais registros no histórico (`history`). Quando há filtros, apenas os registros correspondentes são considerados no agrupamento e no histórico. O histórico não constitui uma tabela adicional; ele é obtido a partir dos registros existentes de `Reading`.
 
-## Regras de negócio
+### Migrations
 
-### Usuárias e dados pessoais
+As migrations ficam em `ReadingTracker.Api/Migrations`:
 
-- O e-mail é normalizado (remoção de espaços nas extremidades e conversão para minúsculas) antes do cadastro e do login.
-- Não é permitido cadastrar mais de uma conta com o mesmo e-mail.
-- A senha é armazenada como hash BCrypt, não em texto puro.
-- Os livros, leituras e metas são associados à usuária autenticada. As consultas e operações verificam essa associação.
-
-### Livros
-
-- Título e autora devem ter entre 2 e 120 caracteres após a remoção de espaços nas extremidades.
-- A quantidade de páginas deve ser maior que zero.
-- Um livro não pode ser excluído enquanto estiver na estante. Primeiro é necessário remover seus registros de leitura da estante.
-
-### Leituras e estante
-
-Os status possíveis são:
-
-| Status | Significado |
+| Migration | Finalidade |
 |---|---|
-| `QueroLer` | Livro adicionado à estante, ainda não iniciado |
-| `Lendo` | Leitura em andamento |
-| `Lido` | Leitura concluída |
+| `20261122220449_InitialCreate` | Criação inicial das tabelas, relacionamentos e índices. |
+| `20261206164905_AddUniqueActiveReadingIndex` | Índice único parcial para impedir leituras ativas duplicadas. |
 
-O fluxo de status é sequencial: `QueroLer` → `Lendo` → `Lido`. Não é permitido pular etapas nem retornar de `Lido` para um status anterior.
+A aplicação executa `Database.Migrate()` durante a inicialização. Antes de aplicar migrations em um banco existente, faça backup e verifique se há registros ativos duplicados para a mesma combinação de usuária e livro. A nova restrição não remove duplicidades automaticamente.
 
-- Ao adicionar um livro à estante, o status inicial é `QueroLer`.
-- Não é permitido adicionar novamente à estante um livro que já possua registro nela.
-- Ao passar para `Lendo`, a data de início informada é utilizada; se não for informada, a API utiliza a data atual em UTC.
-- Para passar para `Lido`, a data de conclusão é obrigatória.
-- A data de conclusão não pode ser anterior à data de início efetiva.
-- Para registrar uma releitura, o livro precisa estar na estante e todos os registros anteriores desse livro precisam estar com status `Lido`. A releitura cria um novo registro com status inicial `QueroLer`.
-- A estante pode ser filtrada por status e por ano de conclusão. O filtro de ano considera apenas leituras concluídas naquele ano.
+Para criar ou aplicar migrations manualmente, utilize a ferramenta `dotnet-ef` compatível com o EF Core 10. Se ainda não estiver instalada, execute uma vez:
 
-### Avaliações
+```powershell
+dotnet tool install --global dotnet-ef --version 10.0.11
+```
 
-- Só é possível avaliar uma leitura com status `Lido`.
-- A nota deve estar entre 1 e 5.
-- O comentário é opcional e pode ter até 1.000 caracteres.
-- Cada registro de leitura possui uma avaliação; uma nova chamada ao endpoint atualiza a avaliação existente.
+Com os User Secrets configurados, execute a partir da raiz do repositório:
 
-### Metas anuais
-
-- O ano deve estar entre 2000 e 2100.
-- A meta deve ser maior que zero e não pode ultrapassar 10.000 livros.
-- Cada usuária pode ter uma meta por ano. Para alterar uma meta existente, deve ser utilizado o endpoint de atualização.
-- A quantidade concluída considera registros com status `Lido` e data de conclusão no ano da meta.
-- O percentual é calculado com base na meta e na quantidade concluída.
-- A quantidade restante nunca é apresentada como valor negativo.
-- Para o ano corrente, a média mensal considera também o mês atual. Para anos futuros, são considerados 12 meses; para anos anteriores, não há meses restantes.
-
-## Pré-requisitos
-
-Para executar o projeto localmente, instale:
-
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-- Git (opcional, para clonar o repositório)
-
-Para executar em container, instale também o Docker.
-
-## Configuração
-
-A aplicação exige duas configurações que não estão definidas no `appsettings.json` versionado:
-
-- `Jwt:SecretKey`: chave usada para assinar e validar os tokens JWT. Utilize uma chave forte, privada e com pelo menos 32 caracteres.
-- `ConnectionStrings:DefaultConnection`: caminho/conexão do banco SQLite.
-
-O emissor, o público e o tempo de expiração possuem valores no código de configuração do projeto:
-
-| Configuração | Valor utilizado no projeto |
-|---|---|
-| `Jwt:Issuer` | `ReadingTracker.Api` |
-| `Jwt:Audience` | `ReadingTracker.Client` |
-| `Jwt:ExpirationHours` | `8` |
-
-Não coloque chaves reais, senhas ou outros segredos no Git. Para desenvolvimento local, é possível utilizar User Secrets:
-
-```bash
+```powershell
 cd ReadingTracker.Api
-
-dotnet user-secrets set "Jwt:SecretKey" "SUBSTITUA_POR_UMA_CHAVE_FORTE_COM_PELO_MENOS_32_CARACTERES"
-dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Data Source=readingtracker.db"
+dotnet ef migrations add NomeDaMigration -- --environment Development
+dotnet ef database update -- --environment Development
+cd ..
 ```
 
-Também é possível fornecer as configurações por variáveis de ambiente. No ASP.NET Core, `:` é representado por `__`:
-
-```text
-Jwt__SecretKey
-Jwt__Issuer
-Jwt__Audience
-Jwt__ExpirationHours
-ConnectionStrings__DefaultConnection
-```
-
-## Como executar localmente
-
-1. Clone o repositório:
-
-   ```bash
-   git clone <URL_DO_REPOSITORIO>
-   cd controle_de_leitura-main
-   ```
-
-2. Configure os User Secrets conforme a seção [Configuração](#configuração), utilizando uma chave JWT própria.
-
-3. Restaure as dependências e compile a API:
-
-   ```bash
-   dotnet restore ReadingTracker.Api/ReadingTracker.Api.csproj
-   dotnet build ReadingTracker.Api/ReadingTracker.Api.csproj
-   ```
-
-4. Execute a aplicação:
-
-   ```bash
-   dotnet run --project ReadingTracker.Api/ReadingTracker.Api.csproj
-   ```
-
-5. Abra o Swagger no endereço correspondente ao perfil de execução:
-
-   - Perfil `http`: `http://localhost:5000/swagger`
-   - Perfil `https`: `https://localhost:7297/swagger` (ou `http://localhost:5037/swagger`)
-
-O projeto aplica as migrations pendentes automaticamente durante a inicialização da API. Certifique-se de que a conexão com o banco esteja configurada antes de iniciar.
-
-## Documentação da API
-
-A documentação interativa é disponibilizada pelo Swagger em `/swagger` enquanto a aplicação está em execução.
-
-Os endpoints protegidos exigem um token JWT. No Swagger, clique em **Authorize** e informe o token recebido no cadastro ou login, conforme a instrução apresentada na própria interface.
-
-### Padrão de autenticação
-
-1. Cadastre uma conta em `POST /api/auth/register` ou autentique-se em `POST /api/auth/login`.
-2. Copie o campo `token` da resposta.
-3. Envie o token nas chamadas protegidas usando o cabeçalho:
-
-   ```http
-   Authorization: Bearer SEU_TOKEN_JWT
-   ```
-
-## Endpoints
-
-### Autenticação — `/api/auth`
-
-| Método | Rota | Descrição | Acesso |
-|---|---|---|---|
-| `POST` | `/api/auth/register` | Cria uma conta e retorna usuário e token JWT | Público |
-| `POST` | `/api/auth/login` | Autentica e retorna usuário e token JWT | Público |
-
-### Livros — `/api/books`
-
-Todos os endpoints exigem autenticação.
-
-| Método | Rota | Descrição |
-|---|---|---|
-| `POST` | `/api/books` | Cadastra um livro |
-| `GET` | `/api/books` | Lista os livros da usuária autenticada |
-| `PUT` | `/api/books/{id}` | Atualiza um livro |
-| `DELETE` | `/api/books/{id}` | Exclui um livro que não esteja na estante |
-
-### Leituras — `/api/readings`
-
-Todos os endpoints exigem autenticação.
-
-| Método | Rota | Descrição |
-|---|---|---|
-| `POST` | `/api/readings` | Adiciona um livro à estante com status `QueroLer` |
-| `GET` | `/api/readings` | Lista a estante; aceita filtros opcionais `status` e `year` |
-| `PATCH` | `/api/readings/{id}/status` | Avança o status da leitura |
-| `POST` | `/api/readings/reread/{bookId}` | Cria uma nova leitura para um livro já concluído |
-| `DELETE` | `/api/readings/{id}` | Remove um registro de leitura da estante |
-| `PUT` | `/api/readings/{id}/review` | Cria ou atualiza a avaliação de uma leitura concluída |
-
-Exemplos de filtros:
-
-```http
-GET /api/readings?status=Lendo
-GET /api/readings?status=Lido&year=2026
-GET /api/readings?year=2026
-```
-
-### Metas — `/api/goals`
-
-Todos os endpoints exigem autenticação.
-
-| Método | Rota | Descrição |
-|---|---|---|
-| `POST` | `/api/goals` | Cria uma meta anual |
-| `PUT` | `/api/goals/{year}` | Atualiza a quantidade de livros da meta do ano |
-| `GET` | `/api/goals/{year}/progress` | Consulta o progresso da meta anual |
-
-## Exemplos de requisição
-
-Os exemplos abaixo mostram os principais formatos JSON esperados pela API. Os identificadores `{bookId}` e `{readingId}` devem ser substituídos pelos valores retornados nas respostas anteriores.
-
-### 1. Cadastro de conta
-
-`POST /api/auth/register`
-
-```json
-{
-  "name": "Maria",
-  "email": "maria@example.com",
-  "password": "SenhaForte123"
-}
-```
-
-A resposta contém os dados da usuária, o token JWT e a data/hora de expiração (`expiresAt`). O cadastro retorna HTTP `201`.
-
-### 2. Login
-
-`POST /api/auth/login`
-
-```json
-{
-  "email": "maria@example.com",
-  "password": "SenhaForte123"
-}
-```
-
-O login retorna HTTP `200` com os dados da usuária e o token JWT.
-
-### 3. Cadastro de livro
-
-`POST /api/books`
-
-```json
-{
-  "title": "O Pequeno Príncipe",
-  "author": "Antoine de Saint-Exupéry",
-  "pageCount": 96
-}
-```
-
-Guarde o `id` retornado para utilizar nas operações seguintes.
-
-### 4. Adicionar livro à estante
-
-`POST /api/readings`
-
-```json
-{
-  "bookId": "00000000-0000-0000-0000-000000000000"
-}
-```
-
-O registro é criado com status `QueroLer`. A resposta contém o identificador da leitura (`id`), diferente do identificador do livro (`bookId`).
-
-### 5. Consultar a estante
-
-`GET /api/readings`
-
-Para filtrar, utilize os parâmetros de consulta:
-
-```http
-GET /api/readings?status=QueroLer
-GET /api/readings?status=Lido&year=2026
-```
-
-### 6. Iniciar uma leitura
-
-`PATCH /api/readings/{readingId}/status`
-
-```json
-{
-  "status": "Lendo",
-  "startedAt": "2026-01-10",
-  "finishedAt": null
-}
-```
-
-Se `startedAt` não for informado, a API utiliza a data atual em UTC.
-
-### 7. Concluir uma leitura
-
-`PATCH /api/readings/{readingId}/status`
-
-```json
-{
-  "status": "Lido",
-  "startedAt": null,
-  "finishedAt": "2026-02-05"
-}
-```
-
-A data de início já registrada é mantida quando `startedAt` não é enviado. A data de conclusão é obrigatória.
-
-### 8. Avaliar uma leitura concluída
-
-`PUT /api/readings/{readingId}/review`
-
-```json
-{
-  "rating": 5,
-  "comment": "Uma leitura marcante."
-}
-```
-
-A nota deve ser um número inteiro de 1 a 5. O comentário pode ser `null` ou omitido.
-
-### 9. Criar uma meta anual
-
-`POST /api/goals`
-
-```json
-{
-  "year": 2026,
-  "targetBooks": 24
-}
-```
-
-### 10. Atualizar uma meta
-
-`PUT /api/goals/2026`
-
-```json
-{
-  "targetBooks": 30
-}
-```
-
-### 11. Consultar o progresso da meta
-
-`GET /api/goals/2026/progress`
-
-A resposta inclui `year`, `targetBooks`, `completedBooks`, `completionPercentage`, `remainingBooks`, `remainingMonths` e `requiredMonthlyAverage`.
-
-### 12. Registrar uma releitura
-
-`POST /api/readings/reread/{bookId}`
-
-O `bookId` é o identificador do livro cadastrado. A releitura cria outro registro de leitura com status `QueroLer`, desde que todos os registros anteriores daquele livro estejam concluídos.
-
-## Banco de dados e migrations
-
-O projeto utiliza SQLite com Entity Framework Core. O contexto `AppDbContext` mapeia as entidades:
-
-- `User`
-- `Book`
-- `Reading`
-- `Review`
-- `ReadingGoal`
-
-As migrations ficam em `ReadingTracker.Api/Migrations`. A migration inicial está versionada no repositório e a aplicação executa `Database.Migrate()` durante a inicialização.
-
-Para criar uma nova migration, com a ferramenta `dotnet-ef` disponível, execute a partir da pasta do projeto da API:
-
-```bash
-cd ReadingTracker.Api
-dotnet ef migrations add NomeDaMigration
-dotnet ef database update
-```
-
-Se a ferramenta ainda não estiver instalada, consulte a documentação oficial do EF Core para instalar o `dotnet-ef` compatível com a versão do projeto.
+Crie uma nova migration apenas quando houver alteração no modelo. Para aplicar as migrations existentes, basta o comando `database update` ou a inicialização da API.
 
 ## Testes
 
@@ -559,99 +589,90 @@ dotnet build ReadingTracker.Tests/ReadingTracker.Tests.csproj --no-restore
 dotnet test ReadingTracker.Tests/ReadingTracker.Tests.csproj
 ```
 
-Para coletar cobertura localmente, o projeto inclui o pacote Coverlet Collector. A pipeline do GitHub Actions executa os testes com coleta de cobertura e publica os resultados como artefato.
+Os testes de integração utilizam o ambiente `Testing`, banco SQLite temporário e chave JWT aleatória em memória, sem depender do banco ou dos segredos locais da API.
 
-# Deploy no Back4app — ReadingTracker API (.NET 10 + SQLite)
+Para coletar cobertura localmente com Coverlet Collector, utilizando a mesma exclusão de código gerado pela pipeline:
 
-Documentação do processo de deploy da aplicação **ReadingTracker.Api** em **.NET 10** utilizando **Docker** e **SQLite** no **Back4app Containers**, sem necessidade de cartão de crédito.
-
----
-
-## Visão Geral da Arquitetura e Ambiente
-
-* **Aplicação:** API em **.NET 10** (`ReadingTracker.Api`) com autenticação **JWT** e documentação **Swagger** (`Swashbuckle`)
-* **Banco de dados:** **SQLite** (`readingtracker.db`, gravado em `/tmp/readingtracker.db` no contêiner)
-* **Contêiner:** `Dockerfile` na raiz do repositório expondo a porta **8080**
-* **Hospedagem:** **Back4app Containers** (plano gratuito, sem exigência de cartão de crédito)[cite: 2, 5]
-
----
-
-## Passo a Passo do Deploy
-
-### 1. Acesso ao Repositório (Fork para Conta Pessoal)
-Como o repositório colaborativo não pertencia a uma organização gerenciada diretamente no GitHub, foi criado um **Fork** para a conta pessoal (`amrodrigues/controle_de_leitura`), onde o aplicativo **Back4App Containers** já estava instalado e autorizado[cite: 4, 5].
-
-1. Criar o fork do repositório para a conta do GitHub.
-2. Garantir que o `Dockerfile` (na raiz do repositório) e as alterações de código estejam na branch principal (`principal`).
-3. No Back4app, escolher a opção de deploy de código existente (**Eu já tenho o código para colocar online.**) e conectar ao repositório do GitHub[cite: 2, 5].
-
-### 2. Configuração de Variáveis de Ambiente (`__`)
-O ASP.NET Core mapeia chaves aninhadas do `appsettings.json` para variáveis de ambiente usando **duplo sublinhado (`__`)**. No `appsettings.json` do projeto:
-
-```json
-{
-  "ConnectionStrings": {
-    "DefaultConnection": "Data Source=readingtracker.db"
-  },
-  "Jwt": {
-    "Issuer": "ReadingTracker.Api",
-    "Audience": "ReadingTracker.Client",
-    "SecretKey": "ChaveSecretaSuperSeguraComMaisDe32Caracteres_2026!",
-    "ExpirationHours": 8
-  },
-  "Logging": {
-    "LogLevel": {
-      "Default": "Information",
-      "Microsoft.AspNetCore": "Warning"
-    }
-  },
-  "AllowedHosts": "*"
-}
+```powershell
+dotnet test ReadingTracker.Tests/ReadingTracker.Tests.csproj --collect:"XPlat Code Coverage" -- "DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Exclude=[ReadingTracker.Api]*OpenApiXmlCommentSupport_generated*"
 ```
 
-Variáveis correspondentes configuradas para o ambiente de produção:
+A pipeline do GitHub Actions publica os resultados como artefato. Na regressão local do PR de revisão de código de 06/12/2026, foram registrados 188 testes aprovados, sem falhas, cobertura de linhas de 97,44% e de ramificações de 89,62% (percentuais informados pelo relatório Cobertura). Esses resultados correspondem à execução registrada, não a uma garantia para versões futuras.
 
-| Variável de Ambiente | Valor de Exemplo / Produção | Observação |
-| :--- | :--- | :--- |
-| `ASPNETCORE_ENVIRONMENT` | `Production` | Define o ambiente de execução do .NET |
-| `ConnectionStrings__DefaultConnection` | `Data Source=/tmp/readingtracker.db` | Caminho gravável dentro do contêiner |
-| `Jwt__Issuer` | `ReadingTracker.Api` | Emissor do token JWT |
-| `Jwt__Audience` | `ReadingTracker.Client` | Público/audiência do token JWT |
-| `Jwt__SecretKey` | `<chave_com_pelo_menos_32_caracteres>` | Chave secreta usada para assinar o JWT |
-| `Jwt__ExpirationHours` | `8` | Tempo de expiração do token em horas |
+## Docker
 
-### 3. Tratamento de Inicialização no `Program.cs`
-Durante os testes de subida, o contêiner chegou a encerrar na inicialização por conta de `System.InvalidOperationException: Jwt:SecretKey não configurado.` no `Program.cs`[cite: 5]. Para evitar que o processo encerre caso a variável não esteja presente no ambiente:
+O `Dockerfile` na raiz utiliza imagens .NET 10 SDK e ASP.NET Core, com build em múltiplos estágios. A aplicação escuta na porta HTTP 8080 dentro do contêiner, em ambiente `Production`.
 
-```csharp
-var secretKey = builder.Configuration["Jwt:SecretKey"]
-    ?? builder.Configuration["Jwt__SecretKey"]
-    ?? "ChaveSecretaSuperSeguraComMaisDe32Caracteres_2026!";
+**Segurança:** a chave JWT deve ser fornecida em tempo de execução, nunca definida com `ENV Jwt__SecretKey` no Dockerfile. A versão do Dockerfile utilizada como base desta revisão ainda contém uma chave fixa; remova essa instrução antes de construir ou publicar uma nova imagem e substitua a chave exposta em todos os ambientes em que tenha sido usada.
+
+Após essa correção, para executar localmente com Docker, a partir da raiz do repositório, no PowerShell:
+
+```powershell
+docker build -t readingtracker-api .
+docker volume create readingtracker-data
+$env:Jwt__SecretKey = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+docker run --name readingtracker-api -d -p 8080:8080 --mount source=readingtracker-data,target=/data -e Jwt__SecretKey -e "ConnectionStrings__DefaultConnection=Data Source=/data/readingtracker.db" readingtracker-api
+Remove-Item Env:Jwt__SecretKey
 ```
 
-### 4. Acesso ao Swagger e Rota Inicial
-* Acessar a URL gerada pelo Back4app (ex.: `https://controledeleitura-xcjtq9yw.back4.app/swagger`)[cite: 5, 6].
-* Caso a raiz (`/`) retorne `404` por não haver rota na raiz, ou caso o Swagger esteja restrito a `Development`, configurar no `Program.cs`:
+O volume mantém o banco fora do ciclo de vida do contêiner. O caminho montado deve ser gravável pela aplicação. O exemplo gera uma chave para esta execução; para recriar o contêiner sem invalidar tokens, forneça a mesma chave por meio de configuração segura.
 
-```csharp
-app.UseSwagger();
-app.UseSwaggerUI(options =>
-{
-    options.SwaggerEndpoint("/swagger/v1/swagger.json", "ReadingTracker API v1");
-    // Use "" (string vazia) se quiser abrir o Swagger direto na raiz "/"
-    options.RoutePrefix = "swagger";
-});
-```
+Com o contêiner em execução, acesse `http://localhost:8080/swagger`.
 
----
+## Deploy no Back4app
 
-## Troubleshooting Rápido
+Documentação do processo de deploy da aplicação **ReadingTracker.Api** em **.NET 10**, utilizando **Docker** e **SQLite** no Back4app Containers.
 
-* **Erro `Jwt:SecretKey não configurado` nos logs:** conferir se `Jwt__SecretKey` está definida com duplo sublinhado (`__`) e tem tamanho compatível com o algoritmo HMAC configurado, ou garantir fallback no `Program.cs`[cite: 5].
-* **HTTP 404 na raiz (`/`):** acessar `/swagger` diretamente ou configurar `RoutePrefix = string.Empty` / redirecionamento de `/` para `/swagger` no `Program.cs`[cite: 6].
-* **Persistência em SQLite (`/tmp/readingtracker.db`):** o diretório `/tmp` permite escrita no contêiner, mas em ambientes efêmeros de contêiner os dados locais podem ser resetados a cada novo deploy ou reinício do serviço.
+### Visão geral da arquitetura e ambiente
 
-Com o container em execução, a API estará disponível em `http://localhost:8080`. O Swagger pode ser acessado em `http://localhost:8080/swagger`.
+- **Aplicação:** API .NET 10 com autenticação JWT e documentação Swagger (Swashbuckle).
+- **Banco de dados:** SQLite, configurado no Dockerfile com `Data Source=/tmp/readingtracker.db`.
+- **Contêiner:** Dockerfile na raiz do repositório, porta 8080.
+- **Hospedagem:** Back4app Containers, conforme ambiente de deploy descrito pela equipe.
+
+### Passo a passo do deploy
+
+#### 1. Acesso ao repositório (fork para conta pessoal)
+
+Conforme o relato de deploy da equipe, foi criado um fork para a conta pessoal (`amrodrigues/controle_de_leitura`), na qual o aplicativo Back4app Containers estava autorizado.
+
+1. Garantir que o fork esteja sincronizado com a branch `main` do repositório original, incluindo o Dockerfile e as migrations atualizadas.
+2. No Back4app, escolher a opção de deploy de código existente e conectar o repositório e a branch que contêm a versão a publicar.
+3. Antes de publicar, remover a chave fixa do Dockerfile e configurar uma nova chave privada nas variáveis de ambiente do serviço.
+
+#### 2. Configuração de variáveis de ambiente (`__`)
+
+O ASP.NET Core mapeia chaves aninhadas para variáveis de ambiente usando duplo sublinhado (`__`). O `appsettings.json` versionado contém emissor, público, expiração e configurações de logging, mas não contém chave JWT nem conexão com o banco.
+
+| Variável de ambiente | Valor / orientação | Observação |
+|---|---|---|
+| `ASPNETCORE_ENVIRONMENT` | `Production` | Ambiente de execução |
+| `ConnectionStrings__DefaultConnection` | `Data Source=/tmp/readingtracker.db` | Caminho configurado no Dockerfile; utilizar armazenamento persistente e gravável quando disponível |
+| `Jwt__Issuer` | `ReadingTracker.Api` | Emissor do token |
+| `Jwt__Audience` | `ReadingTracker.Client` | Público do token |
+| `Jwt__SecretKey` | Chave aleatória privada, configurada no serviço | Obrigatória; não versionar |
+| `Jwt__ExpirationHours` | `8` | Expiração do token em horas |
+
+#### 3. Inicialização da aplicação
+
+O `Program.cs` exige `Jwt:SecretKey` e lança uma exceção quando ela não está configurada. Não existe fallback para uma chave fixa no código atual. A conexão SQLite também precisa ser fornecida. A aplicação executa as migrations durante a inicialização.
+
+Antes de atualizar um ambiente com dados existentes, faça backup e verifique possíveis leituras ativas duplicadas para o mesmo livro e usuária.
+
+#### 4. Acesso ao Swagger e rota inicial
+
+O endereço informado pela equipe no README original é [Swagger no Back4app](https://controledeleitura-xcjtq9yw.back4.app/swagger). A disponibilidade do serviço e a versão publicada devem ser confirmadas na homologação.
+
+O código atual disponibiliza o Swagger em `/swagger`, inclusive em `Production`. A raiz `/` não possui endpoint próprio e pode retornar HTTP 404.
+
+### Troubleshooting rápido
+
+| Situação | Verificação |
+|---|---|
+| Falha na inicialização relacionada ao JWT | Conferir a configuração privada `Jwt__SecretKey`. Não criar fallback fixo no código. |
+| Falha na inicialização do SQLite | Conferir a conexão, permissões de escrita e compatibilidade das migrations com os dados existentes. |
+| HTTP 404 na raiz | Acessar `/swagger`. |
+| Perda de dados após reinício ou novo deploy | O caminho `/tmp/readingtracker.db` pode ser efêmero. Confirmar suporte a armazenamento persistente na hospedagem; não considerar a persistência garantida sem validação. |
 
 ## Integração contínua
 
@@ -677,14 +698,14 @@ As etapas configuradas são:
 - A identidade da usuária é obtida a partir das claims do token JWT.
 - As operações de dados são filtradas pelo identificador da usuária autenticada.
 - As senhas são protegidas com BCrypt.
-- A chave JWT deve ser mantida fora do controle de versão e fornecida por configuração segura.
+- A chave JWT deve ser mantida fora do controle de versão e fornecida por configuração segura. Se uma chave tiver sido exposta, ela deve ser substituída em todos os ambientes afetados; remover apenas o texto do arquivo não elimina a exposição no histórico Git.
 
 ## Limitações e observações
 
 - O projeto disponibilizado contém a API backend e os testes; não inclui interface web ou mobile.
 - O banco configurado é SQLite. O arquivo do banco precisa estar em um caminho gravável e persistente no ambiente de execução.
 - O Swagger é disponibilizado pela configuração atual da aplicação durante a execução.
-- O repositório compactado não permite comprovar o uso de Issues, GitHub Projects, branches ou Pull Requests; esses itens dependem do histórico e das configurações do repositório remoto.
+- A persistência do banco no Back4app e a homologação da versão publicada precisam ser confirmadas no ambiente de deploy. O diretório `/tmp` não oferece, por si só, garantia de persistência.
 - A existência dos testes no código não substitui sua execução. Execute os comandos da seção [Testes](#testes) para confirmar o resultado no seu ambiente.
 
 ## Licença
