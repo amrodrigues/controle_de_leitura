@@ -7,6 +7,7 @@ API REST para organizar uma biblioteca pessoal, acompanhar o andamento das leitu
 - [Funcionalidades](#funcionalidades)
 - [Tecnologias](#tecnologias)
 - [Arquitetura e organização](#arquitetura-e-organização)
+- [Diagrama Entidade-Relacionamento (DER)](#diagrama-entidade-relacionamento-der)
 - [Regras de negócio](#regras-de-negócio)
 - [Pré-requisitos](#pré-requisitos)
 - [Configuração](#configuração)
