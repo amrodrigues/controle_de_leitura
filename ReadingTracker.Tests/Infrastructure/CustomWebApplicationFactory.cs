@@ -14,6 +14,7 @@ public class CustomWebApplicationFactory
 
     protected override IHost CreateHost(IHostBuilder builder)
     {
+        builder.UseEnvironment("Testing");
         builder.ConfigureHostConfiguration(config =>
         {
             config.AddInMemoryCollection(
