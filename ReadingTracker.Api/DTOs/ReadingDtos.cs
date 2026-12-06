@@ -26,4 +26,15 @@ public record ReadingResponse(
     DateOnly? StartedAt,
     DateOnly? FinishedAt,
     ReviewResponse? Review
+)
+{
+    public IReadOnlyList<ReadingHistoryResponse> History { get; init; } = [];
+}
+
+public record ReadingHistoryResponse(
+    Guid Id,
+    ReadingStatus Status,
+    DateOnly? StartedAt,
+    DateOnly? FinishedAt,
+    ReviewResponse? Review
 );

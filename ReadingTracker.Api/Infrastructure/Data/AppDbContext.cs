@@ -34,10 +34,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
-        modelBuilder.Entity<Reading>(e =>
+             modelBuilder.Entity<Reading>(e =>
         {
             e.HasKey(x => x.Id);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
+
+            // Impedir mais de uma leitura ativa do mesmo livro por usuária
+            e.HasIndex(x => new { x.UserId, x.BookId })
+                .IsUnique()
+                .HasFilter("\"Status\" <> 'Lido'");
+
             e.HasOne(x => x.User)
                 .WithMany(u => u.Readings)
                 .HasForeignKey(x => x.UserId)

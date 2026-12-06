@@ -73,7 +73,9 @@ namespace ReadingTracker.Api.Migrations
 
                     b.HasIndex("BookId");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("UserId", "BookId")
+                        .IsUnique()
+                        .HasFilter("\"Status\" <> 'Lido'");
 
                     b.ToTable("Readings");
                 });

@@ -33,10 +33,37 @@ public class ReadingService(
         return ToResponse(reading);
     }
 
-    public async Task<List<ReadingResponse>> GetShelfAsync(Guid userId, ReadingStatus? status, int? year, CancellationToken ct = default)
+      public async Task<List<ReadingResponse>> GetShelfAsync(Guid userId, ReadingStatus? status, int? year, CancellationToken ct = default)
     {
         var list = await readings.GetByUserAsync(userId, status, year, ct);
-        return list.Select(ToResponse).ToList();
+
+        return list
+            .GroupBy(r => r.BookId)
+            .Select(group =>
+            {
+                var orderedReadings = group
+                    .OrderBy(r => r.Status == ReadingStatus.Lido ? 1 : 0)
+                    .ThenByDescending(r => r.FinishedAt)
+                    .ThenByDescending(r => r.StartedAt)
+                    .ThenBy(r => r.Id)
+                    .ToList();
+
+                var currentReading = orderedReadings.First();
+
+                return ToResponse(currentReading) with
+                {
+                    History = orderedReadings
+                        .Skip(1)
+                        .Select(r => new ReadingHistoryResponse(
+                            r.Id,
+                            r.Status,
+                            r.StartedAt,
+                            r.FinishedAt,
+                            ToResponse(r).Review))
+                        .ToList()
+                };
+            })
+            .ToList();
     }
 
     public async Task<ReadingResponse> UpdateStatusAsync(Guid userId, Guid readingId, UpdateReadingStatusRequest request, CancellationToken ct = default)

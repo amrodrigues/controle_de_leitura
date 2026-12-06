@@ -206,7 +206,105 @@ public class ReadingServiceTests
                 0, repositorio.TotalSalvamentos);
         }
     }
+    // UT-05 - Permitir alteração da data de início
 
+    [Theory]
+    [InlineData("2026-03-15", "2026-03-20")]
+    [InlineData("2026-03-01", "2026-03-05")]
+    [InlineData("2026-03-20", "2026-03-20")]
+    public async Task UT05_PermitirAlteracaoDataInicio(
+        string novoInicio, string termino)
+    {
+        // Arrange
+        var leitura = CriarLeitura(ReadingStatus.Lendo);
+
+        var repositorio = new ReadingRepositoryFake(leitura);
+
+        var service = new ReadingService(
+            repositorio,
+            new BookRepositoryFake(),
+            new RelogioUnitario(10));
+
+        var dataInicio = DateOnly.ParseExact(
+            novoInicio, "yyyy-MM-dd");
+
+        var dataTermino = DateOnly.ParseExact(
+            termino, "yyyy-MM-dd");
+
+        // Act
+        var resultado = await service.UpdateStatusAsync(
+            leitura.UserId,
+            leitura.Id,
+            new UpdateReadingStatusRequest(
+                ReadingStatus.Lido,
+                dataInicio,
+                dataTermino));
+
+        // Assert
+        Assert.Equal(ReadingStatus.Lido, resultado.Status);
+
+        Assert.Equal<DateOnly?>(
+            dataInicio, resultado.StartedAt);
+
+        Assert.Equal<DateOnly?>(
+            dataTermino, resultado.FinishedAt);
+
+        Assert.Equal(1, repositorio.TotalSalvamentos);
+    }
+
+
+    // UT-06 - Impedir alteração com datas inválidas
+
+    [Theory]
+    [InlineData("2026-03-25", "2026-03-20")]
+    [InlineData("2026-03-15", null)]
+    public async Task UT06_ImpedirAlteracaoComDatasInvalidas(
+        string novoInicio, string? termino)
+    {
+        // Arrange
+        var leitura = CriarLeitura(ReadingStatus.Lendo);
+
+        var repositorio = new ReadingRepositoryFake(leitura);
+
+        var service = new ReadingService(
+            repositorio,
+            new BookRepositoryFake(),
+            new RelogioUnitario(10));
+
+        var dataInicio = DateOnly.ParseExact(
+            novoInicio, "yyyy-MM-dd");
+
+        DateOnly? dataTermino = termino == null
+            ? null
+            : DateOnly.ParseExact(termino, "yyyy-MM-dd");
+
+        // Act
+        var erro = await Assert.ThrowsAsync<
+            ValidationRuleException>(() =>
+                service.UpdateStatusAsync(
+                    leitura.UserId,
+                    leitura.Id,
+                    new UpdateReadingStatusRequest(
+                        ReadingStatus.Lido,
+                        dataInicio,
+                        dataTermino)));
+
+        // Assert
+        Assert.Equal(400, erro.StatusCode);
+
+        Assert.Equal("FinishedAt", erro.Field);
+
+        Assert.Equal(
+            ReadingStatus.Lendo, leitura.Status);
+
+        Assert.Equal<DateOnly?>(
+            new DateOnly(2026, 3, 10),
+            leitura.StartedAt);
+
+        Assert.Null(leitura.FinishedAt);
+
+        Assert.Equal(0, repositorio.TotalSalvamentos);
+    }
 
     // Criar dados para os testes
 

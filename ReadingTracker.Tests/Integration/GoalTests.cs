@@ -416,7 +416,96 @@ public class GoalTests
             await ConsultarMeta(clientB, 2026),
             2026, 12, 5, 41.7m, 7, 3, 2.3m);
     }
+    // META-13 - Contabilizar releituras na meta anual
 
+    [Fact]
+    public async Task META13_ContabilizarReleiturasNaMeta()
+    {
+        using var raiz = new CustomWebApplicationFactory();
+        using var factory = ConfigurarRelogio(raiz);
+        using var client = await CriarClienteAutenticado(factory);
+
+        await CriarMeta(client, 2026, 12);
+
+        // Primeira leitura concluída
+        var primeiraLeitura = await CriarLeitura(
+            client, "Lido",
+            "2026-03-10", "2026-03-20");
+
+        ValidarProgresso(
+            await ConsultarMeta(client, 2026),
+            2026, 12, 1, 8.3m, 11, 3, 3.7m);
+
+        // Consultar o identificador do livro
+        var consulta = await client.GetAsync(
+            "/api/readings");
+
+        Assert.Equal(
+            HttpStatusCode.OK, consulta.StatusCode);
+
+        var estante = await LerJson(consulta);
+
+        var livro = Assert.Single(
+            estante.EnumerateArray().ToArray());
+
+        Assert.Equal(
+            primeiraLeitura,
+            livro.GetProperty("id").GetGuid());
+
+        var livroId = livro.GetProperty("bookId").GetGuid();
+
+        // Registrar releitura
+        var response = await client.PostAsync(
+            $"/api/readings/reread/{livroId}", null);
+
+        Assert.Equal(
+            HttpStatusCode.Created, response.StatusCode);
+
+        var releitura = await LerJson(response);
+
+        var releituraId = releitura.GetProperty("id").GetGuid();
+
+        Assert.NotEqual(primeiraLeitura, releituraId);
+
+        // Releitura planejada não conta na meta
+        ValidarProgresso(
+            await ConsultarMeta(client, 2026),
+            2026, 12, 1, 8.3m, 11, 3, 3.7m);
+
+        // Iniciar releitura
+        var iniciar = await client.PatchAsJsonAsync(
+            $"/api/readings/{releituraId}/status",
+            new
+            {
+                status = "Lendo",
+                startedAt = "2026-04-10"
+            });
+
+        Assert.Equal(
+            HttpStatusCode.OK, iniciar.StatusCode);
+
+        // Releitura em andamento não conta na meta
+        ValidarProgresso(
+            await ConsultarMeta(client, 2026),
+            2026, 12, 1, 8.3m, 11, 3, 3.7m);
+
+        // Concluir releitura
+        var concluir = await client.PatchAsJsonAsync(
+            $"/api/readings/{releituraId}/status",
+            new
+            {
+                status = "Lido",
+                finishedAt = "2026-04-20"
+            });
+
+        Assert.Equal(
+            HttpStatusCode.OK, concluir.StatusCode);
+
+        // Duas leituras concluídas do mesmo livro
+        ValidarProgresso(
+            await ConsultarMeta(client, 2026),
+            2026, 12, 2, 16.7m, 10, 3, 3.3m);
+    }
 
     // METODOS AUXILIARES
 
