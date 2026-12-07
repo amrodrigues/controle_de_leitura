@@ -481,6 +481,48 @@ public class ReadingTests
     }
 
 
+    // EST-15A - Paginar leituras da usuária autenticada
+
+    [Fact]
+    public async Task EST15A_PaginarEstanteEIsolarPorUsuario()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        using var clientA = await CriarClienteAutenticado(factory);
+        using var clientB = await CriarClienteAutenticado(factory);
+
+        await CriarLeitura(clientA);
+        await CriarLeitura(clientA);
+        await CriarLeitura(clientA);
+        await CriarLeitura(clientB);
+
+        var primeiraPaginaResponse = await clientA.GetAsync(
+            "/api/readings?page=1&pageSize=2");
+        Assert.Equal(HttpStatusCode.OK, primeiraPaginaResponse.StatusCode);
+
+        var primeiraPagina = await LerJson(primeiraPaginaResponse);
+        Assert.Equal(1, primeiraPagina.GetProperty("page").GetInt32());
+        Assert.Equal(2, primeiraPagina.GetProperty("pageSize").GetInt32());
+        Assert.Equal(3, primeiraPagina.GetProperty("totalCount").GetInt32());
+        Assert.Equal(2, primeiraPagina.GetProperty("totalPages").GetInt32());
+        Assert.Equal(2, primeiraPagina.GetProperty("items").GetArrayLength());
+
+        var segundaPaginaResponse = await clientA.GetAsync(
+            "/api/readings?page=2&pageSize=2");
+        var segundaPagina = await LerJson(segundaPaginaResponse);
+        Assert.Equal(2, segundaPagina.GetProperty("page").GetInt32());
+        Assert.Equal(1, segundaPagina.GetProperty("items").GetArrayLength());
+
+        var tamanhoInvalido = await clientA.GetAsync(
+            "/api/readings?pageSize=101");
+        Assert.Equal(HttpStatusCode.BadRequest, tamanhoInvalido.StatusCode);
+
+        var estanteB = await clientB.GetFromJsonAsync<JsonElement>(
+            "/api/readings");
+        Assert.Equal(1, estanteB.GetProperty("totalCount").GetInt32());
+        Assert.Single(estanteB.GetProperty("items").EnumerateArray());
+    }
+
+
     // EST-16 - Registrar releitura
 
     [Fact]
@@ -830,7 +872,7 @@ public class ReadingTests
             client, primeiraLeitura, "Lido",
             "2026-03-10", "2026-03-20");
 
-        var primeiraAvaliacao = await client.PutAsJsonAsync(
+        var primeiraAvaliacao = await client.PostAsJsonAsync(
             $"/api/readings/{primeiraLeitura}/review",
             new
             {
@@ -853,7 +895,7 @@ public class ReadingTests
             client, segundaLeitura, "Lido",
             "2026-04-10", "2026-04-20");
 
-        var segundaAvaliacao = await client.PutAsJsonAsync(
+        var segundaAvaliacao = await client.PostAsJsonAsync(
             $"/api/readings/{segundaLeitura}/review",
             new
             {
@@ -1150,7 +1192,7 @@ public class ReadingTests
 
         var json = await LerJson(response);
 
-        return json.EnumerateArray().ToArray();
+        return json.GetProperty("items").EnumerateArray().ToArray();
     }
 
 

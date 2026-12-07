@@ -446,7 +446,7 @@ public class GoalTests
         var estante = await LerJson(consulta);
 
         var livro = Assert.Single(
-            estante.EnumerateArray().ToArray());
+            estante.GetProperty("items").EnumerateArray().ToArray());
 
         Assert.Equal(
             primeiraLeitura,

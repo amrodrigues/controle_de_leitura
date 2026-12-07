@@ -887,6 +887,8 @@ public class AuthTests
         yield return new object[]
             { "DELETE", $"/api/readings/{id}" };
         yield return new object[]
+            { "POST", $"/api/readings/{id}/review" };
+        yield return new object[]
             { "PUT", $"/api/readings/{id}/review" };
 
         yield return new object[] { "POST", "/api/goals" };

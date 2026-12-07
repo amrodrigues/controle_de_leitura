@@ -38,7 +38,44 @@ public class FakeReadingRepository : IReadingRepository
     public List<Reading> Items { get; } = [];
     public List<Review> Reviews { get; } = [];
 
-    public Task<List<Reading>> GetByUserAsync(Guid userId, ReadingStatus? status, int? year, CancellationToken ct = default)
+    public Task<List<Reading>> GetByUserAsync(
+        Guid userId,
+        ReadingStatus? status,
+        int? year,
+        CancellationToken ct = default)
+    {
+        var query = FilterItems(userId, status, year);
+        return Task.FromResult(query.ToList());
+    }
+
+    public Task<(List<Reading> Readings, int TotalCount)> GetPageByUserAsync(
+        Guid userId,
+        ReadingStatus? status,
+        int? year,
+        int page,
+        int pageSize,
+        CancellationToken ct = default)
+    {
+        var query = FilterItems(userId, status, year);
+
+        var groups = query
+            .GroupBy(r => r.BookId)
+            .OrderByDescending(group => group.Any(r => r.Status != ReadingStatus.Lido))
+            .ThenByDescending(group => group.Max(r => r.FinishedAt))
+            .ThenBy(group => group.First().Book.Title)
+            .ToList();
+
+        var totalCount = groups.Count;
+        var readings = groups
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .SelectMany(group => group)
+            .ToList();
+
+        return Task.FromResult((readings, totalCount));
+    }
+
+    private IEnumerable<Reading> FilterItems(Guid userId, ReadingStatus? status, int? year)
     {
         var query = Items.Where(r => r.UserId == userId);
 
@@ -48,7 +85,7 @@ public class FakeReadingRepository : IReadingRepository
         if (year.HasValue)
             query = query.Where(r => r.Status == ReadingStatus.Lido && r.FinishedAt?.Year == year.Value);
 
-        return Task.FromResult(query.ToList());
+        return query;
     }
 
     public Task<Reading?> GetByIdAndUserAsync(Guid readingId, Guid userId, CancellationToken ct = default) =>

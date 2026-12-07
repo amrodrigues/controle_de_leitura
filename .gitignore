@@ -137,6 +137,8 @@ lcov.info
 
 appsettings.Local.json
 appsettings.*.Local.json
+appsettings.Development.json
+appsettings.Testing.json
 appsettings.Secrets.json
 secrets.json
 

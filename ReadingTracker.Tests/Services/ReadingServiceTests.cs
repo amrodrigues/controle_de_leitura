@@ -108,17 +108,17 @@ public class ReadingServiceTests
     }
 
     [Fact]
-    public async Task UpsertReviewAsync_ReadingNotLido_ThrowsValidationRuleException()
+    public async Task CreateReviewAsync_ReadingNotLido_ThrowsValidationRuleException()
     {
         var book = SeedBook();
         var reading = await _sut.AddToShelfAsync(_userId, new AddReadingRequest(book.Id));
 
         await Assert.ThrowsAsync<ValidationRuleException>(() =>
-            _sut.UpsertReviewAsync(_userId, reading.Id, new UpsertReviewRequest(5, "Excelente!")));
+            _sut.CreateReviewAsync(_userId, reading.Id, new CreateReviewRequest(5, "Excelente!")));
     }
 
     [Fact]
-    public async Task UpsertReviewAsync_ReadingLido_CreatesAndUpdatesReview()
+    public async Task CreateReviewAsync_ReadingLido_CreatesReviewOnce()
     {
         var book = SeedBook();
         var reading = await _sut.AddToShelfAsync(_userId, new AddReadingRequest(book.Id));
@@ -127,14 +127,31 @@ public class ReadingServiceTests
         await _sut.UpdateStatusAsync(_userId, reading.Id,
             new UpdateReadingStatusRequest(ReadingStatus.Lido, null, new DateOnly(2026, 5, 10)));
 
-        var created = await _sut.UpsertReviewAsync(_userId, reading.Id, new UpsertReviewRequest(4, "  Muito bom  "));
+        var created = await _sut.CreateReviewAsync(_userId, reading.Id, new CreateReviewRequest(4, "  Muito bom  "));
         Assert.Equal(4, created.Rating);
         Assert.Equal("Muito bom", created.Comment);
 
-        var updated = await _sut.UpsertReviewAsync(_userId, reading.Id, new UpsertReviewRequest(5, "Obra-prima"));
-        Assert.Equal(created.Id, updated.Id);
-        Assert.Equal(5, updated.Rating);
-        Assert.Equal("Obra-prima", updated.Comment);
+        var exception = await Assert.ThrowsAsync<ConflictAppException>(() =>
+            _sut.CreateReviewAsync(_userId, reading.Id, new CreateReviewRequest(5, "Obra-prima")));
+
+        Assert.Equal("Esta leitura já possui uma avaliação.", exception.Message);
+        Assert.Single(_readingRepo.Reviews);
+        Assert.Equal(4, _readingRepo.Reviews[0].Rating);
+        Assert.Equal("Muito bom", _readingRepo.Reviews[0].Comment);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(6)]
+    public async Task CreateReviewAsync_InvalidRating_ThrowsValidationRuleException(int rating)
+    {
+        var book = SeedBook();
+        var reading = await _sut.AddToShelfAsync(_userId, new AddReadingRequest(book.Id));
+
+        var exception = await Assert.ThrowsAsync<ValidationRuleException>(() =>
+            _sut.CreateReviewAsync(_userId, reading.Id, new CreateReviewRequest(rating, null)));
+
+        Assert.Equal("Rating", exception.Field);
     }
 
     [Fact]
