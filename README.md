@@ -206,15 +206,21 @@ O emissor, o público e o tempo de expiração possuem valores no `appsettings.j
 
 Não coloque chaves reais, senhas ou outros segredos no Git. Para desenvolvimento local, utilize User Secrets (o projeto já possui `UserSecretsId`). Cada integrante configura esses valores uma vez por computador; User Secrets é local à conta do sistema operacional e não é compartilhado pelo Git.
 
-O comando a seguir gera uma chave aleatória usando Node.js. Copie o valor impresso e use-o no comando `dotnet user-secrets set`. Os comandos `node` e `dotnet user-secrets` funcionam em PowerShell, Prompt de Comando, bash e outros terminais:
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$jwtSecret = [Convert]::ToBase64String($bytes)
+$rng.Dispose()
 
-```text
-node -p "require('node:crypto').randomBytes(32).toString('base64')"
-dotnet user-secrets set "Jwt:SecretKey" "<cole aqui a chave gerada>" --project ReadingTracker.Api/ReadingTracker.Api.csproj
+dotnet user-secrets set "Jwt:SecretKey" $jwtSecret --project ReadingTracker.Api/ReadingTracker.Api.csproj
+
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Data Source=readingtracker.db" --project ReadingTracker.Api/ReadingTracker.Api.csproj
-```
 
-Use uma chave aleatória própria e mantenha-a privada. Não compartilhe nem versione a chave gerada. User Secrets é destinado ao desenvolvimento local e não é um cofre criptografado. Se os valores já estiverem configurados no computador, não é necessário gerá-los novamente a cada execução.
+Remove-Variable jwtSecret, bytes, rng
+```
+Os comandos são compatíveis com Windows PowerShell 5.1 e PowerShell 7.
+Use uma chave aleatória própria e mantenha-a privada. User Secrets é destinado ao desenvolvimento local e não é um cofre criptografado. Se já houver uma chave local válida, não é necessário substituí-la a cada execução.
 
 Também é possível fornecer as configurações por variáveis de ambiente. No ASP.NET Core, `:` é representado por `__`:
 
