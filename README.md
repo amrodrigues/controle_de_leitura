@@ -292,11 +292,12 @@ Todos os endpoints exigem autenticação.
 | Método | Rota | Descrição |
 |---|---|---|
 | `POST` | `/api/readings` | Adiciona um livro à estante com status `QueroLer` |
-| `GET` | `/api/readings` | Lista a estante agrupada por livro com histórico; aceita filtros opcionais `status` e `year` |
+| `GET` | `/api/readings` | Lista a estante agrupada por livro com histórico; aceita filtros `status` e `year`, e paginação `page`/`pageSize` |
 | `PATCH` | `/api/readings/{id}/status` | Avança o status da leitura |
 | `POST` | `/api/readings/reread/{bookId}` | Cria uma nova leitura para um livro já concluído |
 | `DELETE` | `/api/readings/{id}` | Remove um registro de leitura da estante |
-| `PUT` | `/api/readings/{id}/review` | Cria ou atualiza a avaliação de uma leitura concluída |
+| `POST` | `/api/readings/{id}/review` | Cria uma avaliação única para uma leitura concluída (nota de 1 a 5) |
+| `PUT` | `/api/readings/{id}/review` | Atualiza a avaliação existente de uma leitura concluída |
 
 Exemplos de filtros:
 
@@ -304,7 +305,10 @@ Exemplos de filtros:
 GET /api/readings?status=Lendo
 GET /api/readings?status=Lido&year=2026
 GET /api/readings?year=2026
+GET /api/readings?status=Lido&year=2026&page=1&pageSize=10
 ```
+
+A paginação começa na página 1, usa `pageSize=10` por padrão e aceita até 100 livros por página. A resposta inclui `items`, `page`, `pageSize`, `totalCount` e `totalPages`. Os filtros são aplicados aos registros do usuário autenticado antes da paginação.
 
 ### Metas — `/api/goals`
 
@@ -385,6 +389,7 @@ GET /api/readings?status=Lido&year=2026
 ```
 
 A resposta contém uma entrada por livro, com os dados da leitura selecionada e o campo `history` (lista dos demais registros correspondentes aos filtros). Quando não houver histórico, a lista é vazia.
+Os resultados são paginados e agrupados por livro; o total considera os livros correspondentes aos filtros.
 
 ### 6. Iniciar uma leitura
 
@@ -416,7 +421,7 @@ A data de início já registrada é mantida quando `startedAt` não é enviado o
 
 ### 8. Avaliar uma leitura concluída
 
-`PUT /api/readings/{readingId}/review`
+`POST /api/readings/{readingId}/review`
 
 ```json
 {
@@ -426,8 +431,22 @@ A data de início já registrada é mantida quando `startedAt` não é enviado o
 ```
 
 A nota deve ser um número inteiro de 1 a 5. O comentário pode ser `null` ou omitido.
+Cada leitura concluída pode receber somente uma avaliação.
 
-### 9. Criar uma meta anual
+### 9. Atualizar uma avaliação
+
+`PUT /api/readings/{readingId}/review`
+
+```json
+{
+  "rating": 4,
+  "comment": "Uma avaliação atualizada."
+}
+```
+
+A avaliação deve existir. A atualização altera a nota e o comentário sem criar outro registro.
+
+### 10. Criar uma meta anual
 
 `POST /api/goals`
 
@@ -438,7 +457,7 @@ A nota deve ser um número inteiro de 1 a 5. O comentário pode ser `null` ou om
 }
 ```
 
-### 10. Atualizar uma meta
+### 11. Atualizar uma meta
 
 `PUT /api/goals/2026`
 

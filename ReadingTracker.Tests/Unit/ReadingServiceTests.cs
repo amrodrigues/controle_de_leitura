@@ -396,6 +396,15 @@ internal sealed class ReadingRepositoryFake
         CancellationToken ct = default)
         => throw new NotImplementedException();
 
+    public Task<(List<Reading> Readings, int TotalCount)> GetPageByUserAsync(
+        Guid userId,
+        ReadingStatus? status,
+        int? year,
+        int page,
+        int pageSize,
+        CancellationToken ct = default)
+        => throw new NotImplementedException();
+
     public Task<bool> ExistsBookInShelfAsync(
         Guid bookId,
         Guid userId,

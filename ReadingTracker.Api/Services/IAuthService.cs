@@ -20,11 +20,18 @@ public interface IBookService
 public interface IReadingService
 {
     Task<ReadingResponse> AddToShelfAsync(Guid userId, AddReadingRequest request, CancellationToken ct = default);
-    Task<List<ReadingResponse>> GetShelfAsync(Guid userId, ReadingStatus? status, int? year, CancellationToken ct = default);
+    Task<ShelfPageResponse> GetShelfAsync(
+        Guid userId,
+        ReadingStatus? status,
+        int? year,
+        int page,
+        int pageSize,
+        CancellationToken ct = default);
     Task<ReadingResponse> UpdateStatusAsync(Guid userId, Guid readingId, UpdateReadingStatusRequest request, CancellationToken ct = default);
     Task<ReadingResponse> ReReadAsync(Guid userId, Guid bookId, CancellationToken ct = default);
     Task RemoveFromShelfAsync(Guid userId, Guid readingId, CancellationToken ct = default);
-    Task<ReviewResponse> UpsertReviewAsync(Guid userId, Guid readingId, UpsertReviewRequest request, CancellationToken ct = default);
+    Task<ReviewResponse> CreateReviewAsync(Guid userId, Guid readingId, CreateReviewRequest request, CancellationToken ct = default);
+    Task<ReviewResponse> UpdateReviewAsync(Guid userId, Guid readingId, UpdateReviewRequest request, CancellationToken ct = default);
 }
 
 public interface IGoalService

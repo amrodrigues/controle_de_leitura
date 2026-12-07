@@ -26,7 +26,7 @@ public class ReviewTests
         var response = await Avaliar(
             client, leituraId, 1, "Minha avaliação");
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
 
         var avaliacao = await LerJson(response);
 
@@ -71,11 +71,11 @@ public class ReviewTests
 
         var leituraId = await CriarLeitura(client, "Lido");
 
-        var response = await client.PutAsJsonAsync(
+        var response = await client.PostAsJsonAsync(
             $"/api/readings/{leituraId}/review",
             new { rating = 5 });
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
 
         ValidarAvaliacao(
             await LerJson(response),
@@ -124,25 +124,19 @@ public class ReviewTests
         var criada = await Avaliar(
             client, leituraId, 3, "Avaliação original");
 
-        Assert.Equal(HttpStatusCode.OK, criada.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, criada.StatusCode);
 
-        var original = await LerJson(criada);
-
-        // Tentar atualizar com nota inválida
-        var atualizacao = await Avaliar(
+        // Tentar criar uma nova avaliação com nota inválida
+        var segundaTentativa = await Avaliar(
             client, leituraId, nota, "Alteração inválida");
 
         await ValidarErroCampo(
-            atualizacao,
+            segundaTentativa,
             "Rating",
             "A nota deve ser entre 1 e 5.");
 
         var preservada = await ConsultarAvaliacao(
             client, leituraId);
-
-        Assert.Equal(
-            original.GetProperty("id").GetGuid(),
-            preservada.GetProperty("id").GetGuid());
 
         ValidarAvaliacao(
             preservada, leituraId, 3, "Avaliação original");
@@ -196,10 +190,10 @@ public class ReviewTests
     }
 
 
-    // AVL-05 - Atualizar avaliação existente
+    // AVL-05 - Impedir mais de uma avaliação por leitura
 
     [Fact]
-    public async Task AVL05_AtualizarAvaliacao()
+    public async Task AVL05_ImpedirAvaliacaoDuplicada()
     {
         using var factory = new CustomWebApplicationFactory();
         using var client = await CriarClienteAutenticado(factory);
@@ -209,7 +203,7 @@ public class ReviewTests
         var primeira = await Avaliar(
             client, leituraId, 2, "Comentário original");
 
-        Assert.Equal(HttpStatusCode.OK, primeira.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, primeira.StatusCode);
 
         var original = await LerJson(primeira);
 
@@ -218,17 +212,7 @@ public class ReviewTests
         var response = await Avaliar(
             client, leituraId, 5, "Comentário atualizado");
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        var atualizada = await LerJson(response);
-
-        Assert.Equal(
-            idOriginal,
-            atualizada.GetProperty("id").GetGuid());
-
-        ValidarAvaliacao(
-            atualizada,
-            leituraId, 5, "Comentário atualizado");
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
 
         var registrada = await ConsultarAvaliacao(
             client, leituraId);
@@ -239,7 +223,7 @@ public class ReviewTests
 
         ValidarAvaliacao(
             registrada,
-            leituraId, 5, "Comentário atualizado");
+            leituraId, 2, "Comentário original");
 
         using var scope = factory.Services.CreateScope();
 
@@ -249,6 +233,38 @@ public class ReviewTests
         var registro = Assert.Single(
             await db.Reviews.ToListAsync());
 
+        Assert.Equal(idOriginal, registro.Id);
+        Assert.Equal(2, registro.Rating);
+        Assert.Equal("Comentário original", registro.Comment);
+    }
+
+
+    // AVL-05A - Atualizar avaliação sem recriar o registro
+
+    [Fact]
+    public async Task AVL05A_AtualizarAvaliacaoExistente()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        using var client = await CriarClienteAutenticado(factory);
+
+        var leituraId = await CriarLeitura(client, "Lido");
+        var criada = await Avaliar(client, leituraId, 2, "Comentário original");
+        Assert.Equal(HttpStatusCode.Created, criada.StatusCode);
+        var avaliacaoOriginal = await LerJson(criada);
+        var idOriginal = avaliacaoOriginal.GetProperty("id").GetGuid();
+
+        var atualizada = await client.PutAsJsonAsync(
+            $"/api/readings/{leituraId}/review",
+            new { rating = 5, comment = "Comentário atualizado" });
+
+        Assert.Equal(HttpStatusCode.OK, atualizada.StatusCode);
+        var resposta = await LerJson(atualizada);
+        Assert.Equal(idOriginal, resposta.GetProperty("id").GetGuid());
+        ValidarAvaliacao(resposta, leituraId, 5, "Comentário atualizado");
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var registro = Assert.Single(await db.Reviews.ToListAsync());
         Assert.Equal(idOriginal, registro.Id);
         Assert.Equal(5, registro.Rating);
         Assert.Equal("Comentário atualizado", registro.Comment);
@@ -276,7 +292,7 @@ public class ReviewTests
         var criada = await Avaliar(
             clientB, leituraB, 3, "Avaliação original");
 
-        Assert.Equal(HttpStatusCode.OK, criada.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, criada.StatusCode);
 
         var original = await LerJson(criada);
 
@@ -350,7 +366,7 @@ public class ReviewTests
         if (tamanho == 1000)
         {
             Assert.Equal(
-                HttpStatusCode.OK,
+                HttpStatusCode.Created,
                 response.StatusCode);
 
             ValidarAvaliacao(
@@ -490,7 +506,7 @@ public class ReviewTests
         int nota,
         string? comentario)
     {
-        return client.PutAsJsonAsync(
+        return client.PostAsJsonAsync(
             $"/api/readings/{leituraId}/review",
             new
             {
@@ -510,7 +526,7 @@ public class ReviewTests
         var json = await LerJson(response);
 
         var leitura = Assert.Single(
-            json.EnumerateArray(),
+            json.GetProperty("items").EnumerateArray(),
             l => l.GetProperty("id").GetGuid() == leituraId);
 
         return leitura.GetProperty("review").Clone();

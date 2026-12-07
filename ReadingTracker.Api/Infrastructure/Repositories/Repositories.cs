@@ -44,21 +44,85 @@ public class BookRepository(AppDbContext db) : IBookRepository
 
 public class ReadingRepository(AppDbContext db) : IReadingRepository
 {
-    public Task<List<Reading>> GetByUserAsync(Guid userId, ReadingStatus? status, int? year, CancellationToken ct = default)
+    public Task<List<Reading>> GetByUserAsync(
+        Guid userId,
+        ReadingStatus? status,
+        int? year,
+        CancellationToken ct = default)
+    {
+        var query = FilterByUserStatusAndYear(userId, status, year)
+            .Include(r => r.Book)
+            .Include(r => r.Review);
+
+        return query.OrderByDescending(r => r.FinishedAt)
+            .ThenBy(r => r.Book.Title)
+            .ToListAsync(ct);
+    }
+
+    public async Task<(List<Reading> Readings, int TotalCount)> GetPageByUserAsync(
+        Guid userId,
+        ReadingStatus? status,
+        int? year,
+        int page,
+        int pageSize,
+        CancellationToken ct = default)
+    {
+        var query = FilterByUserStatusAndYear(userId, status, year);
+
+        var groups = query
+            .GroupBy(r => r.BookId)
+            .Select(g => new
+            {
+                BookId = g.Key,
+                HasActiveReading = g.Any(r => r.Status != ReadingStatus.Lido),
+                LatestFinishedAt = g.Max(r => r.FinishedAt),
+                BookTitle = g.Min(r => r.Book.Title)
+            });
+
+        var totalCount = await groups.CountAsync(ct);
+        var pageBookIds = await groups
+            .OrderByDescending(g => g.HasActiveReading)
+            .ThenByDescending(g => g.LatestFinishedAt)
+            .ThenBy(g => g.BookTitle)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(g => g.BookId)
+            .ToListAsync(ct);
+
+        if (pageBookIds.Count == 0)
+            return ([], totalCount);
+
+        var readings = await query
+            .Where(r => pageBookIds.Contains(r.BookId))
+            .Include(r => r.Book)
+            .Include(r => r.Review)
+            .ToListAsync(ct);
+
+        var pageOrder = pageBookIds
+            .Select((bookId, index) => (bookId, index))
+            .ToDictionary(x => x.bookId, x => x.index);
+
+        return (readings.OrderBy(r => pageOrder[r.BookId]).ToList(), totalCount);
+    }
+
+    private IQueryable<Reading> FilterByUserStatusAndYear(
+        Guid userId,
+        ReadingStatus? status,
+        int? year)
     {
         var query = db.Readings
             .AsNoTracking()
-            .Include(r => r.Book)
-            .Include(r => r.Review)
             .Where(r => r.UserId == userId);
 
         if (status.HasValue)
             query = query.Where(r => r.Status == status.Value);
 
         if (year.HasValue)
-            query = query.Where(r => r.Status == ReadingStatus.Lido && r.FinishedAt.HasValue && r.FinishedAt.Value.Year == year.Value);
+            query = query.Where(r => r.Status == ReadingStatus.Lido
+                && r.FinishedAt.HasValue
+                && r.FinishedAt.Value.Year == year.Value);
 
-        return query.OrderByDescending(r => r.FinishedAt).ThenBy(r => r.Book.Title).ToListAsync(ct);
+        return query;
     }
 
     public Task<Reading?> GetByIdAndUserAsync(Guid readingId, Guid userId, CancellationToken ct = default) =>
@@ -91,6 +155,14 @@ public class ReadingRepository(AppDbContext db) : IReadingRepository
         try
         {
             await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (
+            ex.InnerException is SqliteException sqliteException &&
+            sqliteException.SqliteExtendedErrorCode == 2067 &&
+            sqliteException.Message.Contains("Reviews.ReadingId"))
+        {
+            throw new ConflictAppException(
+                "Esta leitura já possui uma avaliação.");
         }
         catch (DbUpdateException ex) when (
             ex.InnerException is SqliteException sqliteException &&
