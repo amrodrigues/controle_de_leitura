@@ -16,7 +16,6 @@ ENV ASPNETCORE_URLS=http://+:8080
 EXPOSE 8080
 
 ENV ASPNETCORE_ENVIRONMENT=Production
-ENV Jwt__SecretKey="ChaveSecretaSuperSeguraComMaisDe32Caracteres_2026!"
 ENV Jwt__Issuer="ReadingTracker.Api"
 ENV Jwt__Audience="ReadingTracker.Client"
 ENV Jwt__ExpirationHours="8"

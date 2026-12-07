@@ -565,7 +565,7 @@ export class App implements OnInit {
       }
     }
     if (error.status === 0) {
-      return 'Não foi possível conectar à API. Confira se ela está rodando em http://localhost:5000.';
+      return 'Não foi possível conectar à API. Confira se os serviços estão em execução e tente novamente.';
     }
     return `A solicitação não foi concluída (HTTP ${error.status}).`;
   }

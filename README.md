@@ -641,21 +641,20 @@ A pipeline do GitHub Actions publica os resultados como artefato. Na regressão 
 
 O `Dockerfile` na raiz utiliza imagens .NET 10 SDK e ASP.NET Core, com build em múltiplos estágios. A aplicação escuta na porta HTTP 8080 dentro do contêiner, em ambiente `Production`.
 
-**Segurança:** a chave JWT deve ser fornecida em tempo de execução, nunca definida com `ENV Jwt__SecretKey` no Dockerfile. A versão do Dockerfile utilizada como base desta revisão ainda contém uma chave fixa; remova essa instrução antes de construir ou publicar uma nova imagem e substitua a chave exposta em todos os ambientes em que tenha sido usada.
+**Segurança:** a chave JWT é obrigatória em tempo de execução e não deve ser definida no Dockerfile nem incluída na imagem. O Dockerfile não contém uma chave padrão; sem `Jwt__SecretKey`, a API falha na inicialização. Versões anteriores deste repositório continham uma chave fixa: gere uma chave nova e substitua a antiga em todos os ambientes em que ela tenha sido usada. Reconstrua e publique a imagem após essa rotação; tokens assinados com a chave anterior deixarão de ser válidos.
 
-Após essa correção, para executar localmente com Docker, a partir da raiz do repositório, no PowerShell:
+O Docker Compose inicia a API e a interface web. Para executar, instale o Docker Desktop e, a partir da raiz do repositório, no PowerShell:
 
 ```powershell
-docker build -t readingtracker-api .
-docker volume create readingtracker-data
-$env:Jwt__SecretKey = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-docker run --name readingtracker-api -d -p 8080:8080 --mount source=readingtracker-data,target=/data -e Jwt__SecretKey -e "ConnectionStrings__DefaultConnection=Data Source=/data/readingtracker.db" readingtracker-api
-Remove-Item Env:Jwt__SecretKey
+Copy-Item .env.example .env
+$secret = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+Set-Content -Path .env -Value "JWT_SECRET=$secret"
+docker compose up --build -d
 ```
 
-O volume mantém o banco fora do ciclo de vida do contêiner. O caminho montado deve ser gravável pela aplicação. O exemplo gera uma chave para esta execução; para recriar o contêiner sem invalidar tokens, forneça a mesma chave por meio de configuração segura.
+Depois, abra `http://localhost:8080` para usar o sistema ou `http://localhost:8080/swagger` para acessar a API. O arquivo `.env` é local e ignorado pelo Git; não o compartilhe nem o versione. O Compose passa a chave à API somente em tempo de execução e mantém o banco no volume `readingtracker-data`. Preserve o mesmo `.env` ao recriar os contêineres para não invalidar tokens. Para parar os serviços sem apagar o banco, execute `docker compose down` (não use `-v` se quiser manter os dados).
 
-Com o contêiner em execução, acesse `http://localhost:8080/swagger`.
+Se a chave não estiver definida no `.env`, o Compose informa o que está faltando e não inicia os serviços. No Back4app, essa configuração local não altera o serviço publicado. É necessário cadastrar uma nova variável privada `Jwt__SecretKey` nas configurações de ambiente do serviço e então fazer um novo deploy da versão deste repositório. Isso substitui a chave antiga e invalida os tokens JWT emitidos anteriormente.
 
 ## Deploy no Back4app
 
@@ -676,7 +675,8 @@ Conforme o relato de deploy da equipe, foi criado um fork para a conta pessoal (
 
 1. Garantir que o fork esteja sincronizado com a branch `main` do repositório original, incluindo o Dockerfile e as migrations atualizadas.
 2. No Back4app, escolher a opção de deploy de código existente e conectar o repositório e a branch que contêm a versão a publicar.
-3. Antes de publicar, remover a chave fixa do Dockerfile e configurar uma nova chave privada nas variáveis de ambiente do serviço.
+3. Nas variáveis de ambiente do serviço, substituir `Jwt__SecretKey` por uma chave aleatória nova, privada e com pelo menos 32 caracteres. Não usar a chave antiga do Dockerfile.
+4. Salvar a configuração e iniciar um novo deploy para reconstruir a imagem sem a chave fixa e iniciar a API com a nova chave.
 
 #### 2. Configuração de variáveis de ambiente (`__`)
 
