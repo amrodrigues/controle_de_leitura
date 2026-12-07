@@ -200,12 +200,19 @@ O emissor, o público e o tempo de expiração possuem valores no `appsettings.j
 Não coloque chaves reais, senhas ou outros segredos no Git. Para desenvolvimento local, utilize User Secrets (o projeto já possui `UserSecretsId`). A partir da raiz do repositório, no PowerShell:
 
 ```powershell
-$jwtSecret = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-dotnet user-secrets set "Jwt:SecretKey" $jwtSecret --project ReadingTracker.Api/ReadingTracker.Api.csproj
-dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Data Source=readingtracker.db" --project ReadingTracker.Api/ReadingTracker.Api.csproj
-Remove-Variable jwtSecret
-```
+$bytes = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$jwtSecret = [Convert]::ToBase64String($bytes)
+$rng.Dispose()
 
+dotnet user-secrets set "Jwt:SecretKey" $jwtSecret --project ReadingTracker.Api/ReadingTracker.Api.csproj
+
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Data Source=readingtracker.db" --project ReadingTracker.Api/ReadingTracker.Api.csproj
+
+Remove-Variable jwtSecret, bytes, rng
+```
+Os comandos são compatíveis com Windows PowerShell 5.1 e PowerShell 7.
 Use uma chave aleatória própria e mantenha-a privada. User Secrets é destinado ao desenvolvimento local e não é um cofre criptografado. Se já houver uma chave local válida, não é necessário substituí-la a cada execução.
 
 Também é possível fornecer as configurações por variáveis de ambiente. No ASP.NET Core, `:` é representado por `__`:
