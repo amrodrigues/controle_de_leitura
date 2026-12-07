@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { CommonModule } from '@angular/common';
-import { Component, OnInit } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from './api.service';
@@ -14,8 +14,16 @@ import {
   UserResponse,
 } from './api.models';
 
-type Page = 'overview' | 'shelf' | 'books' | 'goals';
+type Page = 'overview' | 'shelf' | 'books' | 'reviews' | 'goals';
 type AuthMode = 'login' | 'register';
+
+interface ReviewableReading {
+  id: string;
+  bookTitle: string;
+  bookAuthor: string;
+  finishedAt: string | null;
+  review: Reading['review'];
+}
 
 @Component({
   imports: [CommonModule, FormsModule],
@@ -32,6 +40,7 @@ export class App implements OnInit {
   busy = false;
   books: Book[] = [];
   shelf: ShelfPage = { items: [], page: 1, pageSize: 100, totalCount: 0, totalPages: 0 };
+  reviewShelf: ShelfPage = { items: [], page: 1, pageSize: 100, totalCount: 0, totalPages: 0 };
   goal: GoalProgress | null = null;
   goalYear = new Date().getFullYear();
   goalTarget = 12;
@@ -39,6 +48,7 @@ export class App implements OnInit {
   yearFilter = '';
   stats = { planned: 0, reading: 0, completed: 0 };
   readonly statuses: ReadingStatus[] = ['QueroLer', 'Lendo', 'Lido'];
+  readonly ratingOptions = [1, 2, 3, 4, 5];
 
   name = '';
   email = '';
@@ -52,7 +62,16 @@ export class App implements OnInit {
   reviewComments: Record<string, string> = {};
   reviewOpen: Record<string, boolean> = {};
 
-  constructor(private readonly api: ApiService) {}
+  // Estado apenas de interface (navegação visual), sem chamadas novas à API.
+  authStep: 'welcome' | 'form' = 'welcome';
+  onboarding: 'goal' | 'quote' | null = null;
+  selectedReadingId: string | null = null;
+  readonly months = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
+  constructor(
+    private readonly api: ApiService,
+    private readonly changeDetector: ChangeDetectorRef,
+  ) {}
 
   ngOnInit(): void {
     this.user = this.api.savedUser;
@@ -64,6 +83,7 @@ export class App implements OnInit {
       overview: 'Visão geral',
       shelf: 'Minha estante',
       books: 'Meus livros',
+      reviews: 'Avaliações',
       goals: 'Metas de leitura',
     }[this.page];
   }
@@ -85,6 +105,115 @@ export class App implements OnInit {
     return Math.min(this.goal?.completionPercentage ?? 0, 100);
   }
 
+  get reviewItems(): ReviewableReading[] {
+    return this.reviewShelf.items.flatMap((reading) => [
+      {
+        id: reading.id,
+        bookTitle: reading.bookTitle,
+        bookAuthor: reading.bookAuthor,
+        finishedAt: reading.finishedAt,
+        review: reading.review,
+      },
+      ...reading.history
+        .filter((entry) => entry.status === 'Lido')
+        .map((entry) => ({
+          id: entry.id,
+          bookTitle: reading.bookTitle,
+          bookAuthor: reading.bookAuthor,
+          finishedAt: entry.finishedAt,
+          review: entry.review,
+        })),
+    ]);
+  }
+
+  get selectedReading(): Reading | null {
+    return this.shelf.items.find((reading) => reading.id === this.selectedReadingId) ?? null;
+  }
+
+  get pagesRead(): number {
+    return this.reviewShelf.items.reduce(
+      (total, reading) =>
+        total +
+        reading.pageCount * (1 + reading.history.filter((entry) => entry.status === 'Lido').length),
+      0,
+    );
+  }
+
+  get monthlyPages(): number[] {
+    const totals = this.months.map(() => 0);
+    for (const reading of this.reviewShelf.items) {
+      const dates = [
+        reading.finishedAt,
+        ...reading.history.filter((entry) => entry.status === 'Lido').map((entry) => entry.finishedAt),
+      ];
+      for (const date of dates) {
+        if (!date || Number(date.slice(0, 4)) !== this.goalYear) continue;
+        totals[Number(date.slice(5, 7)) - 1] += reading.pageCount;
+      }
+    }
+    return totals;
+  }
+
+  get chartMax(): number {
+    const max = Math.max(...this.monthlyPages, 0);
+    if (max === 0) return 100;
+    const step = Math.pow(10, Math.floor(Math.log10(max)));
+    return Math.ceil(max / step) * step;
+  }
+
+  get chartTicks(): number[] {
+    return [0, 1, 2, 3, 4].map((part) => Math.round((this.chartMax * part) / 4));
+  }
+
+  get chartPoints(): { x: number; y: number }[] {
+    return this.monthlyPages.map((value, index) => ({
+      x: 34 + index * 24,
+      y: 150 - (value / this.chartMax) * 136,
+    }));
+  }
+
+  get chartLine(): string {
+    return this.chartPoints.map((point) => `${point.x},${point.y}`).join(' ');
+  }
+
+  coverTone(text: string): string {
+    return `tone-${text.length % 4}`;
+  }
+
+  async submitAuth(): Promise<void> {
+    const isRegister = this.authMode === 'register';
+    await this.authenticate();
+    if (isRegister && this.user) this.onboarding = 'goal';
+  }
+
+  async finishGoalStep(): Promise<void> {
+    await this.saveGoal();
+    if (!this.error) this.onboarding = 'quote';
+  }
+
+  goTo(page: Page): void {
+    this.selectedReadingId = null;
+    void this.openPage(page);
+  }
+
+  openReading(reading: Reading): void {
+    this.selectedReadingId = reading.id;
+    this.page = 'shelf';
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  async rereadFromDetail(reading: Reading): Promise<void> {
+    await this.reread(reading);
+    this.selectedReadingId = null;
+  }
+
+  signOut(): void {
+    this.logout();
+    this.selectedReadingId = null;
+    this.onboarding = null;
+    this.authStep = 'form';
+  }
+
   async authenticate(): Promise<void> {
     this.error = '';
     this.success = '';
@@ -103,6 +232,7 @@ export class App implements OnInit {
       this.reportError(error);
     } finally {
       this.busy = false;
+      this.changeDetector.markForCheck();
     }
   }
 
@@ -111,6 +241,7 @@ export class App implements OnInit {
     this.user = null;
     this.books = [];
     this.shelf = { items: [], page: 1, pageSize: 100, totalCount: 0, totalPages: 0 };
+    this.reviewShelf = { items: [], page: 1, pageSize: 100, totalCount: 0, totalPages: 0 };
     this.goal = null;
     this.error = '';
     this.success = '';
@@ -120,7 +251,9 @@ export class App implements OnInit {
   async openPage(page: Page): Promise<void> {
     this.page = page;
     this.error = '';
+    window.scrollTo({ top: 0, behavior: 'instant' });
     if (page === 'shelf') await this.loadShelf(1);
+    if (page === 'reviews') await this.loadReviewShelf();
   }
 
   async loadInitialData(): Promise<void> {
@@ -139,8 +272,10 @@ export class App implements OnInit {
         reading: reading.totalCount,
         completed: completed.totalCount,
       };
+      this.reviewShelf = completed;
       this.prepareReadingForms(shelf.items);
       await this.loadGoal();
+      this.changeDetector.markForCheck();
     } catch (error: unknown) {
       this.reportError(error);
     }
@@ -150,10 +285,12 @@ export class App implements OnInit {
     try {
       this.goal = await firstValueFrom(this.api.getGoal(this.goalYear));
       this.goalTarget = this.goal.targetBooks;
+      this.changeDetector.markForCheck();
     } catch (error: unknown) {
       if (error instanceof HttpErrorResponse && error.status === 404) {
         this.goal = null;
         this.goalTarget = 12;
+        this.changeDetector.markForCheck();
         return;
       }
       throw error;
@@ -167,6 +304,17 @@ export class App implements OnInit {
         this.api.getShelf(page, this.statusFilter || undefined, year),
       );
       this.prepareReadingForms(this.shelf.items);
+      this.changeDetector.markForCheck();
+    } catch (error: unknown) {
+      this.reportError(error);
+    }
+  }
+
+  async loadReviewShelf(): Promise<void> {
+    try {
+      this.reviewShelf = await firstValueFrom(this.api.getShelf(1, 'Lido'));
+      this.prepareReadingForms(this.reviewShelf.items);
+      this.changeDetector.markForCheck();
     } catch (error: unknown) {
       this.reportError(error);
     }
@@ -201,6 +349,7 @@ export class App implements OnInit {
       this.reportError(error);
     } finally {
       this.busy = false;
+      this.changeDetector.markForCheck();
     }
   }
 
@@ -296,9 +445,15 @@ export class App implements OnInit {
     }
   }
 
-  async saveReview(reading: Reading): Promise<void> {
+  async saveReview(reading: ReviewableReading): Promise<void> {
+    const rating = Number(this.reviewRatings[reading.id] ?? 0);
+    if (rating < 1 || rating > 5) {
+      this.error = 'Selecione uma quantidade de estrelas antes de salvar.';
+      this.changeDetector.markForCheck();
+      return;
+    }
+
     try {
-      const rating = Number(this.reviewRatings[reading.id] ?? 5);
       const comment = this.reviewComments[reading.id] ?? '';
       if (reading.review) {
         await firstValueFrom(this.api.updateReview(reading.id, rating, comment));
@@ -308,6 +463,7 @@ export class App implements OnInit {
       this.success = 'Sua avaliação foi salva.';
       await this.loadInitialData();
       if (this.page === 'shelf') await this.loadShelf(this.shelf.page);
+      if (this.page === 'reviews') await this.loadReviewShelf();
     } catch (error: unknown) {
       this.reportError(error);
     }
@@ -321,6 +477,7 @@ export class App implements OnInit {
         : await firstValueFrom(this.api.createGoal(this.goalYear, Number(this.goalTarget)));
       this.goalTarget = this.goal.targetBooks;
       this.success = 'Sua meta foi salva.';
+      this.changeDetector.markForCheck();
     } catch (error: unknown) {
       this.reportError(error);
     }
@@ -343,6 +500,16 @@ export class App implements OnInit {
     return status === 'QueroLer' ? 'Começar leitura' : 'Marcar como lido';
   }
 
+  bookRating(bookId: string): number | null {
+    const reviews = this.reviewShelf.items
+      .filter((reading) => reading.bookId === bookId)
+      .flatMap((reading) => [
+        ...(reading.review ? [reading.review] : []),
+        ...reading.history.flatMap((entry) => (entry.review ? [entry.review] : [])),
+      ]);
+    return reviews.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.rating ?? null;
+  }
+
   private acceptSession(response: AuthResponse): void {
     this.api.startSession(response);
     this.user = response.user;
@@ -353,8 +520,12 @@ export class App implements OnInit {
   private prepareReadingForms(readings: Reading[]): void {
     for (const reading of readings) {
       this.finishDates[reading.id] ??= this.today();
-      this.reviewRatings[reading.id] ??= reading.review?.rating ?? 5;
+      this.reviewRatings[reading.id] ??= reading.review?.rating ?? 0;
       this.reviewComments[reading.id] ??= reading.review?.comment ?? '';
+      for (const history of reading.history) {
+        this.reviewRatings[history.id] ??= history.review?.rating ?? 0;
+        this.reviewComments[history.id] ??= history.review?.comment ?? '';
+      }
     }
   }
 
@@ -372,9 +543,11 @@ export class App implements OnInit {
         this.user = null;
       }
       this.error = this.getApiErrorMessage(error);
+      this.changeDetector.markForCheck();
       return;
     }
     this.error = error instanceof Error ? error.message : 'Ocorreu um erro inesperado.';
+    this.changeDetector.markForCheck();
   }
 
   private getApiErrorMessage(error: HttpErrorResponse): string {
