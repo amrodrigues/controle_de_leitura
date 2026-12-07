@@ -37,10 +37,9 @@ API REST para organizar uma biblioteca pessoal, acompanhar o andamento das leitu
 - Cadastro e atualização de avaliação de uma leitura concluída, com nota e comentário.
 - Definição e atualização de metas anuais.
 - Consulta do progresso da meta, incluindo quantidade concluída, percentual, livros restantes e média mensal necessária.
+- Aplicação web responsiva para gerenciar livros, leituras, avaliações e metas.
 - Tratamento centralizado de exceções e respostas de erro.
 - Testes unitários e de integração.
-
-> O repositório contém a API e o projeto de testes automatizados. Não há uma aplicação frontend incluída neste projeto.
 
 ## Tecnologias
 
@@ -49,6 +48,7 @@ API REST para organizar uma biblioteca pessoal, acompanhar o andamento das leitu
 | C# | Linguagem da aplicação |
 | .NET 10 | Plataforma de desenvolvimento e execução |
 | ASP.NET Core Web API | Criação dos endpoints HTTP |
+| Angular | Aplicação web do controle de leitura |
 | Entity Framework Core 10 | Mapeamento objeto-relacional e persistência |
 | SQLite | Banco de dados relacional |
 | Swagger / OpenAPI | Documentação e exploração dos endpoints |
@@ -62,7 +62,7 @@ API REST para organizar uma biblioteca pessoal, acompanhar o andamento das leitu
 
 ## Arquitetura e organização
 
-A solução está organizada em dois projetos principais:
+A solução está organizada em três projetos principais:
 
 ```text
 controle-de-leitura/
@@ -96,6 +96,11 @@ controle-de-leitura/
 │   ├── Services/
 │   ├── Unit/
 │   └── ReadingTracker.Tests.csproj
+├── frontend/
+│   ├── src/
+│   ├── angular.json
+│   ├── package.json
+│   └── proxy.conf.json
 ├── .gitignore
 ├── Dockerfile
 ├── LICENSE
@@ -116,6 +121,7 @@ controle-de-leitura/
 - **Middleware:** trata exceções de forma centralizada.
 - **Migrations:** registra as alterações versionadas do esquema do banco de dados.
 - **ReadingTracker.Tests:** reúne testes unitários, testes dos serviços e testes de integração HTTP.
+- **frontend:** aplicação Angular responsável pela experiência web e pelo consumo da API.
 
 ## Regras de negócio
 
@@ -178,6 +184,7 @@ O fluxo de status é sequencial: `QueroLer` → `Lendo` → `Lido`. Não é perm
 Para executar o projeto localmente, instale:
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [Node.js e npm](https://nodejs.org/) para executar o frontend Angular
 - Git (opcional, para clonar o repositório)
 
 Para executar em container, instale também o Docker.
@@ -197,16 +204,17 @@ O emissor, o público e o tempo de expiração possuem valores no `appsettings.j
 | `Jwt:Audience` | `ReadingTracker.Client` |
 | `Jwt:ExpirationHours` | `8` |
 
-Não coloque chaves reais, senhas ou outros segredos no Git. Para desenvolvimento local, utilize User Secrets (o projeto já possui `UserSecretsId`). A partir da raiz do repositório, no PowerShell:
+Não coloque chaves reais, senhas ou outros segredos no Git. Para desenvolvimento local, utilize User Secrets (o projeto já possui `UserSecretsId`). Cada integrante configura esses valores uma vez por computador; User Secrets é local à conta do sistema operacional e não é compartilhado pelo Git.
 
-```powershell
-$jwtSecret = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-dotnet user-secrets set "Jwt:SecretKey" $jwtSecret --project ReadingTracker.Api/ReadingTracker.Api.csproj
+O comando a seguir gera uma chave aleatória usando Node.js. Copie o valor impresso e use-o no comando `dotnet user-secrets set`. Os comandos `node` e `dotnet user-secrets` funcionam em PowerShell, Prompt de Comando, bash e outros terminais:
+
+```text
+node -p "require('node:crypto').randomBytes(32).toString('base64')"
+dotnet user-secrets set "Jwt:SecretKey" "<cole aqui a chave gerada>" --project ReadingTracker.Api/ReadingTracker.Api.csproj
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Data Source=readingtracker.db" --project ReadingTracker.Api/ReadingTracker.Api.csproj
-Remove-Variable jwtSecret
 ```
 
-Use uma chave aleatória própria e mantenha-a privada. User Secrets é destinado ao desenvolvimento local e não é um cofre criptografado. Se já houver uma chave local válida, não é necessário substituí-la a cada execução.
+Use uma chave aleatória própria e mantenha-a privada. Não compartilhe nem versione a chave gerada. User Secrets é destinado ao desenvolvimento local e não é um cofre criptografado. Se os valores já estiverem configurados no computador, não é necessário gerá-los novamente a cada execução.
 
 Também é possível fornecer as configurações por variáveis de ambiente. No ASP.NET Core, `:` é representado por `__`:
 
@@ -248,6 +256,17 @@ ConnectionStrings__DefaultConnection
    - Para utilizar o perfil `https`, execute com `--launch-profile https` e acesse `https://localhost:7297/swagger` (também há o endereço `http://localhost:5037`). Se necessário, configure o certificado local com `dotnet dev-certs https --trust`.
 
 O projeto aplica as migrations pendentes automaticamente durante a inicialização da API. Certifique-se de que a conexão com o banco esteja configurada antes de iniciar.
+
+### Executar o frontend Angular
+
+Com a API em execução no perfil `http` em `http://localhost:5000`, abra outro terminal na raiz do repositório e execute:
+
+```powershell
+npm --prefix frontend install
+npm --prefix frontend start
+```
+
+Abra `http://localhost:4200`. O servidor Angular encaminha as chamadas `/api` para `http://localhost:5000` usando `frontend/proxy.conf.json`; mantenha a API em execução enquanto utiliza o frontend. O token de autenticação fica na sessão atual do navegador e é removido ao sair.
 
 ## Documentação da API
 
@@ -622,21 +641,20 @@ A pipeline do GitHub Actions publica os resultados como artefato. Na regressão 
 
 O `Dockerfile` na raiz utiliza imagens .NET 10 SDK e ASP.NET Core, com build em múltiplos estágios. A aplicação escuta na porta HTTP 8080 dentro do contêiner, em ambiente `Production`.
 
-**Segurança:** a chave JWT deve ser fornecida em tempo de execução, nunca definida com `ENV Jwt__SecretKey` no Dockerfile. A versão do Dockerfile utilizada como base desta revisão ainda contém uma chave fixa; remova essa instrução antes de construir ou publicar uma nova imagem e substitua a chave exposta em todos os ambientes em que tenha sido usada.
+**Segurança:** a chave JWT é obrigatória em tempo de execução e não deve ser definida no Dockerfile nem incluída na imagem. O Dockerfile não contém uma chave padrão; sem `Jwt__SecretKey`, a API falha na inicialização. Versões anteriores deste repositório continham uma chave fixa: gere uma chave nova e substitua a antiga em todos os ambientes em que ela tenha sido usada. Reconstrua e publique a imagem após essa rotação; tokens assinados com a chave anterior deixarão de ser válidos.
 
-Após essa correção, para executar localmente com Docker, a partir da raiz do repositório, no PowerShell:
+O Docker Compose inicia a API e a interface web. Para executar, instale o Docker Desktop e, a partir da raiz do repositório, no PowerShell:
 
 ```powershell
-docker build -t readingtracker-api .
-docker volume create readingtracker-data
-$env:Jwt__SecretKey = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-docker run --name readingtracker-api -d -p 8080:8080 --mount source=readingtracker-data,target=/data -e Jwt__SecretKey -e "ConnectionStrings__DefaultConnection=Data Source=/data/readingtracker.db" readingtracker-api
-Remove-Item Env:Jwt__SecretKey
+Copy-Item .env.example .env
+$secret = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+Set-Content -Path .env -Value "JWT_SECRET=$secret"
+docker compose up --build -d
 ```
 
-O volume mantém o banco fora do ciclo de vida do contêiner. O caminho montado deve ser gravável pela aplicação. O exemplo gera uma chave para esta execução; para recriar o contêiner sem invalidar tokens, forneça a mesma chave por meio de configuração segura.
+Depois, abra `http://localhost:8080` para usar o sistema ou `http://localhost:8080/swagger` para acessar a API. O arquivo `.env` é local e ignorado pelo Git; não o compartilhe nem o versione. O Compose passa a chave à API somente em tempo de execução e mantém o banco no volume `readingtracker-data`. Preserve o mesmo `.env` ao recriar os contêineres para não invalidar tokens. Para parar os serviços sem apagar o banco, execute `docker compose down` (não use `-v` se quiser manter os dados).
 
-Com o contêiner em execução, acesse `http://localhost:8080/swagger`.
+Se a chave não estiver definida no `.env`, o Compose informa o que está faltando e não inicia os serviços. No Back4app, essa configuração local não altera o serviço publicado. É necessário cadastrar uma nova variável privada `Jwt__SecretKey` nas configurações de ambiente do serviço e então fazer um novo deploy da versão deste repositório. Isso substitui a chave antiga e invalida os tokens JWT emitidos anteriormente.
 
 ## Deploy no Back4app
 
@@ -657,7 +675,8 @@ Conforme o relato de deploy da equipe, foi criado um fork para a conta pessoal (
 
 1. Garantir que o fork esteja sincronizado com a branch `main` do repositório original, incluindo o Dockerfile e as migrations atualizadas.
 2. No Back4app, escolher a opção de deploy de código existente e conectar o repositório e a branch que contêm a versão a publicar.
-3. Antes de publicar, remover a chave fixa do Dockerfile e configurar uma nova chave privada nas variáveis de ambiente do serviço.
+3. Nas variáveis de ambiente do serviço, substituir `Jwt__SecretKey` por uma chave aleatória nova, privada e com pelo menos 32 caracteres. Não usar a chave antiga do Dockerfile.
+4. Salvar a configuração e iniciar um novo deploy para reconstruir a imagem sem a chave fixa e iniciar a API com a nova chave.
 
 #### 2. Configuração de variáveis de ambiente (`__`)
 
